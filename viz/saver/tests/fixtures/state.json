@@ -1,0 +1,383 @@
+{
+    "machine": "MacBook-Pro",
+    "at": "2026-11-27T16:12:11+03:00",
+    "stages": [
+        {
+            "name": "fixture-1",
+            "repo": "claude-agent-hub",
+            "open": true,
+            "goal": "Synthetic visual verification",
+            "hub": {
+                "tag": "hub-1",
+                "kind": "",
+                "host": "",
+                "title": "Fixture hub",
+                "ctx": 0
+            },
+            "workers": [
+                {
+                    "role": "bike",
+                    "tag": "bike",
+                    "engine": "claude",
+                    "model": "haiku",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "limo",
+                    "tag": "limo",
+                    "engine": "codex",
+                    "model": "gpt-6-astra",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "plain",
+                    "tag": "plain",
+                    "engine": "codex",
+                    "model": "gpt-6-sol",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "sport",
+                    "tag": "sport",
+                    "engine": "claude",
+                    "model": "opus",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "van",
+                    "tag": "van",
+                    "engine": "pace",
+                    "model": "service",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                }
+            ],
+            "questions": 0
+        },
+        {
+            "name": "fixture-2",
+            "repo": "santinel",
+            "open": true,
+            "goal": "Synthetic visual verification",
+            "hub": {
+                "tag": "hub-1",
+                "kind": "",
+                "host": "",
+                "title": "Fixture hub",
+                "ctx": 0
+            },
+            "workers": [
+                {
+                    "role": "bike",
+                    "tag": "bike",
+                    "engine": "claude",
+                    "model": "haiku",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "limo",
+                    "tag": "limo",
+                    "engine": "codex",
+                    "model": "gpt-6-astra",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "plain",
+                    "tag": "plain",
+                    "engine": "codex",
+                    "model": "gpt-6-sol",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "sport",
+                    "tag": "sport",
+                    "engine": "claude",
+                    "model": "opus",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "van",
+                    "tag": "van",
+                    "engine": "pace",
+                    "model": "service",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                }
+            ],
+            "questions": 1
+        },
+        {
+            "name": "fixture-3",
+            "repo": "dolya",
+            "open": true,
+            "goal": "Synthetic visual verification",
+            "hub": {
+                "tag": "hub-1",
+                "kind": "",
+                "host": "",
+                "title": "Fixture hub",
+                "ctx": 0
+            },
+            "workers": [
+                {
+                    "role": "bike",
+                    "tag": "bike",
+                    "engine": "claude",
+                    "model": "haiku",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "limo",
+                    "tag": "limo",
+                    "engine": "codex",
+                    "model": "gpt-6-astra",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "plain",
+                    "tag": "plain",
+                    "engine": "codex",
+                    "model": "gpt-6-sol",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "sport",
+                    "tag": "sport",
+                    "engine": "claude",
+                    "model": "opus",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "van",
+                    "tag": "van",
+                    "engine": "pace",
+                    "model": "service",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                }
+            ],
+            "questions": 0
+        },
+        {
+            "name": "fixture-4",
+            "repo": "raft-ceo-workspace",
+            "open": true,
+            "goal": "Synthetic visual verification",
+            "hub": {
+                "tag": "hub-1",
+                "kind": "",
+                "host": "",
+                "title": "Fixture hub",
+                "ctx": 0
+            },
+            "workers": [
+                {
+                    "role": "bike",
+                    "tag": "bike",
+                    "engine": "claude",
+                    "model": "haiku",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "limo",
+                    "tag": "limo",
+                    "engine": "codex",
+                    "model": "gpt-6-astra",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "plain",
+                    "tag": "plain",
+                    "engine": "codex",
+                    "model": "gpt-6-sol",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "sport",
+                    "tag": "sport",
+                    "engine": "claude",
+                    "model": "opus",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "van",
+                    "tag": "van",
+                    "engine": "pace",
+                    "model": "service",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                }
+            ],
+            "questions": 0
+        },
+        {
+            "name": "fixture-5",
+            "repo": "personal-fin-assistant",
+            "open": true,
+            "goal": "Synthetic visual verification",
+            "hub": {
+                "tag": "hub-1",
+                "kind": "",
+                "host": "",
+                "title": "Fixture hub",
+                "ctx": 0
+            },
+            "workers": [
+                {
+                    "role": "bike",
+                    "tag": "bike",
+                    "engine": "claude",
+                    "model": "haiku",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "limo",
+                    "tag": "limo",
+                    "engine": "codex",
+                    "model": "gpt-6-astra",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "plain",
+                    "tag": "plain",
+                    "engine": "codex",
+                    "model": "gpt-6-sol",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "sport",
+                    "tag": "sport",
+                    "engine": "claude",
+                    "model": "opus",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "van",
+                    "tag": "van",
+                    "engine": "pace",
+                    "model": "service",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                }
+            ],
+            "questions": 0
+        },
+        {
+            "name": "fixture-6",
+            "repo": "project-estimator",
+            "open": true,
+            "goal": "Synthetic visual verification",
+            "hub": {
+                "tag": "hub-1",
+                "kind": "",
+                "host": "",
+                "title": "Fixture hub",
+                "ctx": 0
+            },
+            "workers": [
+                {
+                    "role": "bike",
+                    "tag": "bike",
+                    "engine": "claude",
+                    "model": "haiku",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "limo",
+                    "tag": "limo",
+                    "engine": "codex",
+                    "model": "gpt-6-astra",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "plain",
+                    "tag": "plain",
+                    "engine": "codex",
+                    "model": "gpt-6-sol",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "sport",
+                    "tag": "sport",
+                    "engine": "claude",
+                    "model": "opus",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                },
+                {
+                    "role": "van",
+                    "tag": "van",
+                    "engine": "pace",
+                    "model": "service",
+                    "alive": true,
+                    "working": true,
+                    "title": ""
+                }
+            ],
+            "questions": 0
+        }
+    ],
+    "limits": {
+        "claude": {
+            "left": 72,
+            "window": "5h"
+        },
+        "codex": {
+            "left": 58,
+            "window": "5h"
+        }
+    },
+    "celebrations": []
+}

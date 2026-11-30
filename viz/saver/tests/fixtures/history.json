@@ -1,0 +1,545 @@
+{
+    "lines": [
+        {
+            "stage": "fixture-1",
+            "repo": "claude-agent-hub",
+            "tag": "hub-1",
+            "text": "@plain fixture dispatch",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-1",
+                "hub"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-1",
+                    "plain"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-1",
+            "repo": "claude-agent-hub",
+            "tag": "plain",
+            "text": "@hub fixture-2 review",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-1",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-2",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-1",
+            "repo": "claude-agent-hub",
+            "tag": "sport",
+            "text": "@owner check skyline",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-1",
+                "sport"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "*",
+                    "owner"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-1",
+            "repo": "claude-agent-hub",
+            "tag": "bike",
+            "text": "@limo handover",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-1",
+                "bike"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-1",
+                    "limo"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-2",
+            "repo": "santinel",
+            "tag": "hub-1",
+            "text": "@plain fixture dispatch",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-2",
+                "hub"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-2",
+                    "plain"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-2",
+            "repo": "santinel",
+            "tag": "plain",
+            "text": "@hub fixture-2 review",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-2",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-2",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-2",
+            "repo": "santinel",
+            "tag": "sport",
+            "text": "@owner check skyline",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-2",
+                "sport"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "*",
+                    "owner"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-2",
+            "repo": "santinel",
+            "tag": "bike",
+            "text": "@limo handover",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-2",
+                "bike"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-2",
+                    "limo"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-3",
+            "repo": "dolya",
+            "tag": "hub-1",
+            "text": "@plain fixture dispatch",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-3",
+                "hub"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-3",
+                    "plain"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-3",
+            "repo": "dolya",
+            "tag": "plain",
+            "text": "@hub fixture-2 review",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-3",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-2",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-3",
+            "repo": "dolya",
+            "tag": "sport",
+            "text": "@owner check skyline",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-3",
+                "sport"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "*",
+                    "owner"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-3",
+            "repo": "dolya",
+            "tag": "bike",
+            "text": "@limo handover",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-3",
+                "bike"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-3",
+                    "limo"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-4",
+            "repo": "raft-ceo-workspace",
+            "tag": "hub-1",
+            "text": "@plain fixture dispatch",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-4",
+                "hub"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-4",
+                    "plain"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-4",
+            "repo": "raft-ceo-workspace",
+            "tag": "plain",
+            "text": "@hub fixture-2 review",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-4",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-2",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-4",
+            "repo": "raft-ceo-workspace",
+            "tag": "sport",
+            "text": "@owner check skyline",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-4",
+                "sport"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "*",
+                    "owner"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-4",
+            "repo": "raft-ceo-workspace",
+            "tag": "bike",
+            "text": "@limo handover",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-4",
+                "bike"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-4",
+                    "limo"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-5",
+            "repo": "personal-fin-assistant",
+            "tag": "hub-1",
+            "text": "@plain fixture dispatch",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-5",
+                "hub"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-5",
+                    "plain"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-5",
+            "repo": "personal-fin-assistant",
+            "tag": "plain",
+            "text": "@hub fixture-2 review",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-5",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-2",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-5",
+            "repo": "personal-fin-assistant",
+            "tag": "sport",
+            "text": "@owner check skyline",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-5",
+                "sport"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "*",
+                    "owner"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-5",
+            "repo": "personal-fin-assistant",
+            "tag": "bike",
+            "text": "@limo handover",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-5",
+                "bike"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-5",
+                    "limo"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-6",
+            "repo": "project-estimator",
+            "tag": "hub-1",
+            "text": "@plain fixture dispatch",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-6",
+                "hub"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-6",
+                    "plain"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-6",
+            "repo": "project-estimator",
+            "tag": "plain",
+            "text": "@hub fixture-2 review",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-6",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-2",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-6",
+            "repo": "project-estimator",
+            "tag": "sport",
+            "text": "@owner check skyline",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-6",
+                "sport"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "*",
+                    "owner"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-6",
+            "repo": "project-estimator",
+            "tag": "bike",
+            "text": "@limo handover",
+            "at": "2026-11-27T16:11:00+03:00",
+            "from": [
+                "fixture-6",
+                "bike"
+            ],
+            "engine": "claude",
+            "to": [
+                [
+                    "fixture-6",
+                    "limo"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-1",
+            "repo": "claude-agent-hub",
+            "tag": "plain",
+            "text": "@hub Fixture work event 1795785132.916207",
+            "at": "2026-11-27T16:12:00+03:00",
+            "from": [
+                "fixture-1",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-1",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-2",
+            "repo": "santinel",
+            "tag": "plain",
+            "text": "@hub Fixture work event 1795785132.916207",
+            "at": "2026-11-27T16:12:00+03:00",
+            "from": [
+                "fixture-2",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-2",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-3",
+            "repo": "dolya",
+            "tag": "plain",
+            "text": "@hub Fixture work event 1795785132.916207",
+            "at": "2026-11-27T16:12:00+03:00",
+            "from": [
+                "fixture-3",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-3",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-4",
+            "repo": "raft-ceo-workspace",
+            "tag": "plain",
+            "text": "@hub Fixture work event 1795785132.916207",
+            "at": "2026-11-27T16:12:00+03:00",
+            "from": [
+                "fixture-4",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-4",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-5",
+            "repo": "personal-fin-assistant",
+            "tag": "plain",
+            "text": "@hub Fixture work event 1795785132.916207",
+            "at": "2026-11-27T16:12:00+03:00",
+            "from": [
+                "fixture-5",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-5",
+                    "hub"
+                ]
+            ]
+        },
+        {
+            "stage": "fixture-6",
+            "repo": "project-estimator",
+            "tag": "plain",
+            "text": "@hub Fixture work event 1795785132.916207",
+            "at": "2026-11-27T16:12:00+03:00",
+            "from": [
+                "fixture-6",
+                "plain"
+            ],
+            "engine": "codex",
+            "to": [
+                [
+                    "fixture-6",
+                    "hub"
+                ]
+            ]
+        }
+    ],
+    "machine": "MacBook-Pro"
+}

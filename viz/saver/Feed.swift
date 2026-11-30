@@ -13,12 +13,27 @@ struct StageView: Decodable {
     var questions: Int?   // owner questions the stage has open
 }
 struct Limit: Decodable { var left: Double; var window: String? }   // what an engine's plan has left, percent
-struct State: Decodable { var machine: String; var at: String?; var stages: [StageView]?; var limits: [String: Limit]? }
+/// A fresh merge, release or opened PR: fireworks over the project (METAL-PORT.md, section 2.3). Every field is optional so an
+/// odd entry never costs the whole /state.
+struct Celebration: Decodable { var id: String?; var kind: String?; var project: String?; var ts: String? }
+struct State: Decodable {
+    var machine: String; var at: String?; var stages: [StageView]?; var limits: [String: Limit]?
+    var celebrations: [Celebration]?
+}
 struct Event: Decodable {
     var stage: String; var repo: String?; var tag: String?; var text: String; var at: String
     var from: [String]; var engine: String?; var to: [[String]]?
 }
 struct History: Decodable { var machine: String?; var lines: [Event]? }
+
+/// GET /city: what the Metal saver needs of it (section 2.3); the districts view's fields are left out.
+struct CityPlot: Decodable { var id: Int?; var X: Double?; var Y: Double?; var h: Double? }
+struct CityProject: Decodable {
+    var id: String?; var stages: [String]?; var tagPrefixes: [String]?; var zone: String?; var tower: Int?
+    var mainPlot: CityPlot?; var colour: String?; var plots: [Int]?; var light: Double?; var closed: Bool?; var area: Double?
+}
+struct CityOwner: Decodable { var id: Int?; var owner: String?; var dark: Bool?; var level: Int?; var reserved: Bool? }
+struct CityData: Decodable { var date: String?; var projects: [CityProject]?; var plotOwners: [CityOwner]? }
 
 /// Milliseconds on the same clock as the renderer (CACurrentMediaTime).
 func nowMs() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
@@ -96,6 +111,21 @@ final class Feed: NSObject, URLSessionDataDelegate {
             } else if !self.stateSeen {
                 self.onOnline?(false, err?.localizedDescription ?? Strings.current.noState)
             }
+        }.resume()
+    }
+
+    /// GET /history?hours=N, as the live city warms its heat and restores its alerts (section 2.3). nil: no answer.
+    func history(hours: Int = 168, _ done: @escaping ([Event]?) -> Void) {
+        requests.dataTask(with: url("/history?hours=\(hours)")) { data, _, _ in
+            done(data.flatMap { try? JSONDecoder().decode(History.self, from: $0) }.map { $0.lines ?? [] })
+        }.resume()
+    }
+
+    /// GET /city: projects, their places and the plots' owners. nil: no answer or not JSON.
+    func city(_ done: @escaping (CityData?) -> Void) {
+        requests.dataTask(with: url("/city")) { data, response, _ in
+            let ok = (response as? HTTPURLResponse).map { $0.statusCode == 200 } ?? false
+            done(ok ? data.flatMap { try? JSONDecoder().decode(CityData.self, from: $0) } : nil)
         }.resume()
     }
 
