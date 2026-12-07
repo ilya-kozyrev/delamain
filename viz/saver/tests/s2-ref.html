@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- S2 reference (METAL-PORT.md, section 5.2): the static city as live.js creates it, without painter content.
+     Served by s2-capture-ref.cjs from the viz directory; window.shot(z, x, y, T) renders one frame and returns its PNG. -->
+<meta charset="utf-8">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}canvas{display:block;width:100vw;height:100vh}</style>
+<canvas id="city"></canvas>
+<script src="/assets/gl/vendor/earcut.js"></script>
+<script type="module">
+import {createGPUCity} from '/assets/gl/main.js';
+const canvas = document.getElementById('city');
+const api = await createGPUCity(canvas, {auto: false, controls: false});
+// home: main.js home(); otherwise view(z, x, y) clamps like the page. Read back in the same task, no preserveDrawingBuffer.
+window.shot = (view, T) => {
+  if (view) api.view(...view); else api.home();
+  api.render(T);
+  return {png: canvas.toDataURL('image/png'), cam: {...api.cam}, size: [canvas.width, canvas.height], renderer: api.stats.renderer};
+};
+window.ready = true;
+</script>

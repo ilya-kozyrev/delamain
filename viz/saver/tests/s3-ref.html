@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- S3 reference (METAL-PORT.md, section 5.2): the S3 painter test card (s3-scenario.json, through s3-play.mjs) on
+     painter.js over the static city as live.js creates it. Served by s3-capture-ref.cjs from the viz directory;
+     window.shot(view, T, bare) resets the painter, plays the scenario (not when bare: the static city alone), renders T and
+     returns the PNG. -->
+<meta charset="utf-8">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}canvas{display:block;width:100vw;height:100vh}</style>
+<canvas id="city"></canvas>
+<script src="/assets/gl/vendor/earcut.js"></script>
+<script type="module">
+import {createGPUCity} from '/assets/gl/main.js';
+import {play} from '/saver/tests/s3-play.mjs';
+const canvas = document.getElementById('city');
+const api = await createGPUCity(canvas, {auto: false, controls: false});
+const scenario = await (await fetch('/saver/tests/s3-scenario.json')).json();
+const images = {};
+for (const name of Object.keys(scenario.images)) {
+  const im = new Image();
+  im.src = `/assets/gl/art/${name}.png`;
+  await im.decode();
+  images[name] = im;
+}
+window.shot = (view, T, bare) => {
+  if (view) api.view(...view); else api.home();
+  api.painter.reset();
+  if (!bare) play(api.painter, scenario, images);
+  api.render(T);
+  return {png: canvas.toDataURL('image/png'), cam: {...api.cam}, size: [canvas.width, canvas.height], renderer: api.stats.renderer,
+    vertices: api.painter.vertices};
+};
+window.ready = true;
+</script>

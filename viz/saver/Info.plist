@@ -10,5 +10,5 @@
   <key>CFBundlePackageType</key><string>BNDL</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
   <key>CFBundleVersion</key><string>1</string>
-  <key>NSPrincipalClass</key><string>DelamainSaverView</string>
+  <key>NSPrincipalClass</key><string>DelamainLiveView</string>
 </dict></plist>

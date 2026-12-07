@@ -1,0 +1,93 @@
+{
+  "about": "S4 scenario over the recorded fixture: frames are 1/60 s steps of the simulation clock; wall time = wallStart + frame/60 s. Hand-written; the recorded files beside it are untouched.",
+  "src": "fixture",
+  "viewport": [1728, 1117],
+  "wallStart": "2026-11-27T16:12:30+03:00",
+  "frames": 960,
+  "checkEvery": 30,
+  "cityPatch": {
+    "projects": [
+      {"id": "/fixture/backlog-alpha", "stages": ["codex-backlog-20261023"], "tagPrefixes": ["alpha-"], "zone": "bazaar", "tower": -1,
+       "mainPlot": {"id": 2101, "h": 2.5, "k": "b", "X": -120.5, "Y": -40.25}, "colour": "#3fd6c4", "plots": [2101], "area": 120.5,
+       "light": 1, "closed": false},
+      {"id": "/fixture/backlog-beta", "stages": ["codex-backlog-20261023"], "tagPrefixes": ["beta-"], "zone": "smelter", "tower": -1,
+       "mainPlot": {"id": 2102, "h": 3.0, "k": "b", "X": 180.25, "Y": 60.75}, "colour": "#ff7ab8", "plots": [2102], "area": 220.0,
+       "light": 1, "closed": false},
+      {"id": "/fixture/corner", "stages": ["fixture-corner"], "tagPrefixes": [], "zone": "docks", "tower": -1,
+       "mainPlot": {"id": 2103, "h": 2.0, "k": "b", "X": -949.9, "Y": 46.7}, "colour": "#9d7bff", "plots": [2103], "area": 40.0,
+       "light": 1, "closed": false}
+    ]
+  },
+  "historyPatch": {
+    "about": "Lines added to history.json's lines on both sides before initialize; at = wallStart - agoSeconds (or the literal at). Alerts restored from /history: an open QUESTION and a failed EXIT stay, a BLOCKED answered later goes, a watchdog line (a system tag) is never an alert, a line with an unparseable at is dropped. The lines sit after the recorded ones (16:12:00): a later line of the same role clears an alert.",
+    "lines": [
+      {"agoSeconds": 25, "line": {"stage": "fixture-4", "repo": "raft-ceo-workspace", "tag": "sport", "text": "QUESTION is the staging key still valid?", "from": ["fixture-4", "sport"], "engine": "claude", "to": [["fixture-4", "hub"]]}},
+      {"agoSeconds": 20, "line": {"stage": "fixture-1", "repo": "claude-agent-hub", "tag": "plain", "text": "BLOCKED waiting for CI", "from": ["fixture-1", "plain"], "engine": "codex", "to": [["fixture-1", "hub"]]}},
+      {"agoSeconds": 15, "line": {"stage": "fixture-1", "repo": "claude-agent-hub", "tag": "hub-1", "text": "@plain CI is green, go on", "from": ["fixture-1", "hub"], "engine": "claude", "to": [["fixture-1", "plain"]]}},
+      {"agoSeconds": 12, "line": {"stage": "fixture-3", "repo": "dolya", "tag": "watchdog", "text": "EXIT killed: hub quiet 40 min", "from": ["fixture-3", "watchdog"], "engine": "pace"}},
+      {"agoSeconds": 8, "line": {"stage": "fixture-6", "repo": "project-estimator", "tag": "limo", "text": "EXIT code 2: tests failed", "from": ["fixture-6", "limo"], "engine": "codex"}},
+      {"at": "yesterday at noon", "line": {"stage": "fixture-5", "repo": "personal-fin-assistant", "tag": "bike", "text": "QUESTION a line nobody can date", "from": ["fixture-5", "bike"], "engine": "claude"}}
+    ]
+  },
+  "phases": [
+    {"name": "hot", "wallShiftMinutes": 0, "about": "the recorded history a minute old: districts hot, the tower-window rate near 1"},
+    {"name": "cold", "wallShiftMinutes": 30, "about": "the same scenario 30 min later: the history decayed, tower-window rate below 1"}
+  ],
+  "events": [
+    {"frame": 20, "line": {"stage": "fixture-2", "repo": "santinel", "tag": "sport", "text": "QUESTION which skyline palette for the docks?", "at": "", "from": ["fixture-2", "sport"], "engine": "claude", "to": [["fixture-2", "hub"]]}},
+    {"frame": 50, "line": {"stage": "fixture-3", "repo": "dolya", "tag": "limo", "text": "BLOCKED waiting for the deploy key", "at": "", "from": ["fixture-3", "limo"], "engine": "codex"}},
+    {"frame": 80, "line": {"stage": "fixture-4", "repo": "raft-ceo-workspace", "tag": "plain", "text": "EXIT code 1 after three retries", "at": "", "from": ["fixture-4", "plain"], "engine": "codex"}},
+    {"frame": 95, "line": {"stage": "fixture-1", "repo": "claude-agent-hub", "tag": "pace", "text": "pace: 3 workers idle", "at": "", "from": ["fixture-1", "pace"], "engine": "pace"}},
+    {"frame": 110, "line": {"stage": "fixture-5", "repo": "personal-fin-assistant", "tag": "bike", "text": "@owner the release notes are ready", "at": "", "from": ["fixture-5", "bike"], "engine": "claude", "to": [["fixture-5", "owner"]]}},
+    {"frame": 150, "cascade": [3, 487.1, 170.0, 70, 34]},
+    {"frame": 180, "line": {"stage": "fixture-2", "repo": "santinel", "tag": "hub-1", "text": "@sport use the gold palette", "at": "", "from": ["fixture-2", "hub"], "engine": "claude", "to": [["fixture-2", "sport"]]}},
+    {"frame": 240, "state": "patch-1"},
+    {"frame": 260, "line": {"stage": "codex-backlog-20261023", "repo": "", "tag": "alpha-scan", "text": "QUESTION alpha needs a decision", "at": "", "from": ["codex-backlog-20261023", "alpha-scan"], "engine": "codex"}},
+    {"frame": 290, "line": {"stage": "codex-backlog-20261023", "repo": "", "tag": "beta-fix", "text": "beta: patch landed", "at": "", "from": ["codex-backlog-20261023", "beta-fix"], "engine": "codex", "to": [["fixture-6", "hub"]]}},
+    {"frame": 320, "line": {"stage": "codex-backlog-20261023", "repo": "", "tag": "gamma", "text": "no prefix: the biggest project takes it", "at": "", "from": ["codex-backlog-20261023", "gamma"], "engine": "claude"}},
+    {"frame": 350, "line": {"stage": "fixture-4", "repo": "raft-ceo-workspace", "tag": "hub-1", "text": "restarting plain", "at": "", "from": ["fixture-4", "hub"], "engine": "claude"}},
+    {"frame": 380, "line": {"stage": "nowhere", "repo": "", "tag": "ghost", "text": "a stage the city does not know", "at": "", "from": ["nowhere", "ghost"], "engine": "claude"}},
+    {"frame": 400, "line": {"stage": "fixture-6", "repo": "project-estimator", "tag": "watchdog", "text": "watchdog: hub quiet 20 min", "at": "", "from": ["fixture-6", "watchdog"], "engine": "pace"}},
+    {"frame": 430, "cascade": [7, 900.0, 300.0, 120, 46]},
+    {"frame": 470, "line": {"stage": "fixture-6", "repo": "project-estimator", "tag": "limo", "text": "@hub BLOCKED: need the owner's call", "at": "", "from": ["fixture-6", "limo"], "engine": "codex", "to": [["fixture-6", "hub"]]}},
+    {"frame": 520, "line": {"stage": "fixture-1", "repo": "claude-agent-hub", "tag": "sport", "text": "EXIT killed by the watchdog", "at": "", "from": ["fixture-1", "sport"], "engine": "claude"}},
+    {"frame": 600, "state": "patch-2"},
+    {"frame": 640, "line": {"stage": "fixture-6", "repo": "project-estimator", "tag": "hub-1", "text": "@limo approved, go ahead", "at": "", "from": ["fixture-6", "hub"], "engine": "claude", "to": [["fixture-6", "limo"]]}},
+    {"frame": 700, "cascade": [1, 300.0, 420.0, 60, 14]},
+    {"frame": 760, "line": {"stage": "fixture-3", "repo": "dolya", "tag": "plain", "text": "review done", "at": "", "from": ["fixture-3", "plain"], "engine": "codex", "to": [["fixture-3", "hub"]]}},
+    {"frame": 770, "line": {"stage": "fixture-corner", "repo": "corner", "tag": "hub-1", "text": "@owner a hub in the map's corner", "at": "", "from": ["fixture-corner", "hub"], "engine": "claude", "to": [["fixture-corner", "owner"]]}},
+    {"frame": 905, "camera": {"z": 9, "dx": -3, "dy": -2}, "about": "a hand zoom past ZMAX near the corner: clampCamera(true) sets z to 6, moves x/y, syncs the target"},
+    {"frame": 935, "camera": {"z": 0.4, "dx": 40, "dy": 0}, "about": "a hand zoom out below 1 and a pan off the map: z back to 1, x/y back inside"}
+  ],
+  "patches": {
+    "patch-1": {
+      "stages": [
+        {"name": "fixture-6", "set": {"hub": {"tag": "hub-1", "title": "Estimator hub", "ctx": 175000}, "questions": 2}},
+        {"name": "fixture-1", "dropWorkers": ["limo"]},
+        {"name": "fixture-3", "setWorker": {"role": "plain", "working": false}}
+      ],
+      "addStages": [
+        {"name": "codex-backlog-20261023", "repo": "", "open": true, "goal": "Backlog sweep", "hub": {"tag": "hub-1", "title": "", "ctx": 350000},
+         "workers": [{"role": "alpha-scan", "tag": "alpha-scan", "engine": "codex", "model": "gpt-6-mini", "working": true, "title": ""},
+                     {"role": "beta-fix", "tag": "beta-fix", "engine": "claude", "model": "claude-fable-5-2", "working": false, "title": ""}],
+         "questions": 0},
+        {"name": "fixture-corner", "repo": "corner", "open": true, "goal": "A hub in the corner", "hub": {"tag": "hub-1", "title": "", "ctx": 0},
+         "workers": [], "questions": 0}
+      ],
+      "celebrations": [
+        {"id": "pr-41", "kind": "pr-merged", "project": "/fixture/santinel", "ts": "2026-11-27T16:12:31+03:00"}
+      ]
+    },
+    "patch-2": {
+      "stages": [
+        {"name": "fixture-5", "set": {"open": false}},
+        {"name": "fixture-6", "set": {"questions": 0, "hub": {"tag": "hub-1", "title": "Estimator hub", "ctx": 420000}}}
+      ],
+      "removeStages": ["fixture-2"],
+      "celebrations": [
+        {"id": "pr-41", "kind": "pr-merged", "project": "/fixture/santinel", "ts": "2026-11-27T16:12:31+03:00"},
+        {"id": "rel-7", "kind": "release", "project": "/fixture/project-estimator", "ts": "2026-11-27T16:12:40+03:00"}
+      ]
+    }
+  }
+}

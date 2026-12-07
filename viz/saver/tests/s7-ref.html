@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- S7 reference (METAL-PORT.md, sections 4.2 S7 and 5.2): the static city plus the windows of a working district (main.js
+     `win` on `workVao` and `workHalo`), written by the page's own district-work.js at a frozen moment; no painter content.
+     Served by s7-capture-ref.cjs from the viz directory; window.shot(view, T, level, project) returns one frame's PNG. -->
+<meta charset="utf-8">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}canvas{display:block;width:100vw;height:100vh}</style>
+<canvas id="city"></canvas>
+<script src="/assets/gl/vendor/earcut.js"></script>
+<script type="module">
+import {createGPUCity} from '/assets/gl/main.js';
+import {createDistrictWork} from '/assets/gl/district-work.js';
+const canvas = document.getElementById('city');
+const api = await createGPUCity(canvas, {auto: false, controls: false});
+const city = await fetch('/saver/tests/fixtures/city.json').then(r => r.json());
+const base = new Float32Array(api.windowState);
+// The district eases to its level over 1200 ms: updates at 0 and 1200 reach it, the one at T sets the frame's state.
+window.shot = (view, T, level, project) => {
+  api.setWorkWindows(new Float32Array(0));
+  const working = Array(level).fill(project);
+  const dw = createDistrictWork({gpu: api}, {feed: () => [{city, working}], reduce: {matches: false}, search: ''});
+  for (const t of [0, 1200, T]) { api.windowState.set(base); dw.update(t); }
+  api.view(...view);
+  api.render(T);
+  return {png: canvas.toDataURL('image/png'), cam: {...api.cam}, lit: dw.stats().windows, renderer: api.stats.renderer};
+};
+window.ready = true;
+</script>
