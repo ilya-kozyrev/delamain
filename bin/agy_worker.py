@@ -140,7 +140,7 @@ def hook_controls(cwd, env):
                      "toolCall": {"name": "run_command", "args": args}}
             try:
                 reply = subprocess.run(["/bin/sh", "-c", HOOK_COMMAND], input=json.dumps(event), text=True,
-                                       capture_output=True, timeout=9.5, cwd=cwd, env=probe_env)
+                                       capture_output=True, timeout=12, cwd=cwd, env=probe_env)
                 if reply.returncode != 0:
                     return False
                 answer = json.loads(reply.stdout)

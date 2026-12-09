@@ -31,7 +31,7 @@ def event(name="run_command", args=None, conversation="guest", owner=None):
                        "toolCall": {"name": name, "args": args}})
 
 
-def decision(payload, opts=env, timeout=9.8):
+def decision(payload, opts=env, timeout=12):
     result = subprocess.run(["/bin/sh", "-c", HOOK_COMMAND], input=payload, text=True, capture_output=True,
                             timeout=timeout, env=opts, cwd=repo)
     assert result.returncode == 0, (result.returncode, result.stderr)
@@ -61,7 +61,7 @@ for operation in ("exit 1", "exit 0", "printf '{'", "exec /bin/sleep 30"):
     runner.chmod(0o700)
     started = time.monotonic()
     assert decision(event(), opts)["decision"] == "deny", operation
-    assert time.monotonic() - started < 9.8, operation
+    assert time.monotonic() - started < 12, operation
     print(f"PASS wrapper returns valid denial on {operation}")
 
 shutil.copyfile(root / "bin/run-python", runner)

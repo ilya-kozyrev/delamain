@@ -10,13 +10,7 @@ cleanup() {
     [ -z "${watchdog:-}" ] || kill -TERM "$watchdog" 2>/dev/null || :
     /bin/rm "$output"
 }
-timed_out() {
-    kill -KILL "$handler" 2>/dev/null || :
-    deny
-    exit 0
-}
 trap cleanup 0
-trap timed_out ALRM
 
 exec 3<&0
 "$HUB_BIN/run-python" "$HUB_BIN/../hooks/agy_guard.py" agy <&3 3<&- >"$output" &
@@ -25,7 +19,7 @@ handler=$!
     /bin/sleep 8 &
     timer=$!
     trap 'kill -TERM "$timer" 2>/dev/null; exit 0' TERM
-    wait "$timer" && kill -ALRM "$$"
+    wait "$timer" && kill -KILL "$handler" 2>/dev/null
 ) </dev/null >/dev/null 2>&1 &
 watchdog=$!
 exec 3<&-
