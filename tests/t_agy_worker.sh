@@ -138,9 +138,10 @@ assert agent["last_text"] == "DONE smoke.txt"
 d = Path(sys.argv[3])
 meta = json.loads((d / "meta.json").read_text())
 copies = {run["agy_hook_workspace"] for run in meta["runs"]}
-assert len(copies) == 2 and not any((d / name).exists() for name in copies)
-with patch.dict("os.environ", {"AGENT_AGY_LOG": str(d / "log.jsonl")}):
-    assert session_id() == meta["session_id"]
+assert len(copies) == 2 and not any((d / name).exists() for name in copies), copies
+for run in meta["runs"]:
+    with patch.dict("os.environ", {"AGENT_AGY_LOG": str(d / "log.jsonl"), "AGENT_LOG_OFFSET": str(run["log_offset"])}):
+        assert session_id() == meta["session_id"]
 ledger = next(Path("gemini-run/task-outcomes").glob("*.jsonl"))
 ends = [e["data"] for e in map(json.loads, ledger.read_text().splitlines()) if e["type"] == "run_ended"]
 assert all(e["reported_status"] == "DONE" and e["usage"]["complete"] for e in ends), ends
