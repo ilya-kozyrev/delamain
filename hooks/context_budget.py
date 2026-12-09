@@ -627,7 +627,7 @@ def resolve_transcript(data: dict):
 def codex_hook_identity(data, ap, hc):
     """Use the exact Codex rollout header when an app-server hook has no engine/session env."""
     configured = hc.setting("AGENT_HUB_ENGINE", cwd=data.get("cwd"))
-    if configured:
+    if configured in ("claude", "codex"):
         return configured == "codex"
     if os.environ.get("CODEX_THREAD_ID"):
         return os.environ["CODEX_THREAD_ID"] == data.get("session_id")
@@ -1054,7 +1054,7 @@ def handle(data, hc, state_dir, key, writable=True):
             mode = ap.configured_mode() or data.get("permission_mode") or None
             effort = ap.configured_effort() or ap.hub_effort(data)
             successor_engine = hc.setting("AGENT_HUB_SUCCESSOR_ENGINE")
-            engine = ap.engines.selected(successor_engine or ("codex" if hook_codex else None), cwd)
+            engine = ap.engines.selected(successor_engine or ("codex" if hook_codex else None), cwd, coordinator=True)
             desktop = engine == "codex" and ap.engines.codex_desktop()
             if engine != "codex":
                 # Keep the shared Claude Remote Control/fallback paragraph authoritative.

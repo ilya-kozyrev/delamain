@@ -344,16 +344,13 @@ def message(reason: str, overridable: bool, escape_word: str) -> str:
     return f"{head}\n\n{reason}\n\n{tail}"
 
 
-def main() -> int:
-    try:
-        event = json.load(sys.stdin)
-    except ValueError:
-        return 0
+def decide(event: dict) -> str | None:
+    """Return a denial reason using the same policy for each shell tool adapter."""
     if not isinstance(event, dict) or event.get("tool_name") != "Bash":
-        return 0
+        return None
     command = (event.get("tool_input") or {}).get("command")
     if not isinstance(command, str):
-        return 0
+        return None
     try:
         hc = pg.hubcore()
         hc.use_cwd(event.get("cwd"))
@@ -362,18 +359,25 @@ def main() -> int:
     except Exception:  # noqa: BLE001 — without the plugin's bin/ the built-in defaults still apply
         enabled, escape_word = "on", DEFAULT_ESCAPE
     if enabled.strip().lower() in ("off", "0", "false", "no"):
-        return 0
+        return None
     res = check(command)
     if not res:
-        return 0
+        return None
     reason, overridable = res
     tail = r"\b" if re.match(r"\w", escape_word[-1:]) else ""
     if overridable and re.search(r"#\s*" + re.escape(escape_word) + tail, command):
+        return None
+    return message(reason, overridable, escape_word)
+
+
+def main() -> int:
+    reason = decide(json.load(sys.stdin))
+    if not reason:
         return 0
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
-        "permissionDecisionReason": message(reason, overridable, escape_word),
+        "permissionDecisionReason": reason,
     }}, ensure_ascii=False))
     return 0
 

@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import agy_worker
 import hubcore as hc
 import model_catalog
 
@@ -26,15 +27,21 @@ def codex_desktop():
             and bool(os.environ.get("CODEX_APP_TOOLS_PIPE_PATH")))
 
 
-ENGINES = ("claude", "codex")
+COORDINATOR_ENGINES = ("claude", "codex")
+ENGINES = (*COORDINATOR_ENGINES, "agy")
 CODEX_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
 
 
-def selected(given=None, cwd=None):
-    name = given or hc.setting("AGENT_HUB_ENGINE", cwd=cwd) or ("codex" if os.environ.get("CODEX_THREAD_ID") else "claude")
-    if name not in ENGINES:
-        raise hc.UsageError(f"engine {name!r}: one of {', '.join(ENGINES)}")
+def selected(given=None, cwd=None, *, coordinator=False):
+    host = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude"
+    name = given or hc.setting("AGENT_HUB_ENGINE", cwd=cwd) or host
+    # A default executor engine does not make an agy conversation a coordinator.
+    if coordinator and not given and name == "agy":
+        return host
+    allowed = COORDINATOR_ENGINES if coordinator else ENGINES
+    if name not in allowed:
+        raise hc.UsageError(f"engine {name!r}: one of {', '.join(allowed)}")
     return name
 
 
@@ -285,10 +292,12 @@ def codex_argv(meta, prompt=None, resume=False):
     return args + ["-"]
 
 
-def normalize_event(ev):
+def normalize_event(ev, agy=None):
     """Return zero or more common events; Codex usage is explicitly cumulative."""
     if not isinstance(ev, dict):
         return []
+    if "event" in ev and "type" not in ev:
+        return agy.events(ev) if agy is not None else agy_worker.normalize(ev)
     kind = ev.get("type", "")
     if kind == "thread.started":
         return [{"type": "system", "subtype": "init", "session_id": ev.get("thread_id"), "_engine": "codex"}]

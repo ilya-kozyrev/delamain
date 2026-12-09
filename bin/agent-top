@@ -89,6 +89,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import hubcore as hc  # noqa: E402
+import agy_worker
 import engines  # noqa: E402
 import model_catalog  # noqa: E402
 import codex_rollouts  # noqa: E402
@@ -367,13 +368,14 @@ class LogState:
         self.effort = None                # a session transcript records the effort on each assistant line
         self.last_user_ts = None          # …and a timestamp on each line: the newest user line (prompt, tool result)
         self.engine = "claude"
-        self.codex_turns = self.codex_run_turns = 0
+        self.user_turns = self.user_run_turns = 0
         self.usage_tokens = self.ctx_source = self.context_window = self.codex_rate_limits = None
         self.usage_scope = None
-        self.codex_sid = ""               # the thread of the latest init: a resumed run logs the same thread again
+        self.usage_sid = ""               # the thread of the latest init: a resumed run logs the same thread again
         self.usage_by_sid = {}            # thread id -> its latest cumulative token usage
         self.model_usage = None           # the last result's modelUsage: per model, its contextWindow among others
         self.rollout = codex_rollouts.Normalizer()
+        self.agy = agy_worker.Normalizer()
         self.last_event_ts = None
         self.native_rollout = False
 
@@ -385,14 +387,14 @@ class LogState:
 
     @property
     def turns(self) -> int:
-        if self.engine == "codex":
-            return self.codex_turns
+        if self.engine in ("codex", "agy"):
+            return self.user_turns
         return len(self.turn_ids) + self.n_anon
 
     @property
     def run_turns(self) -> int:
-        if self.engine == "codex":
-            return self.codex_run_turns
+        if self.engine in ("codex", "agy"):
+            return self.user_run_turns
         return len(self.run_turn_ids) + self.run_n_anon
 
     @property
@@ -400,6 +402,8 @@ class LogState:
         return len(self.sub_ids)
 
     def ctx_window(self, model) -> int:
+        if self.engine == "agy":
+            return None
         return ctx_window(model, self.context_window or model_usage_window(self.model_usage, model), self.ctx)
 
     def update(self) -> None:
@@ -441,7 +445,7 @@ class LogState:
                 return
             if "payload" in ev:
                 self.native_rollout = True
-            normalized = (self.rollout.events(ev) if "payload" in ev else engines.normalize_event(ev))
+            normalized = (self.rollout.events(ev) if "payload" in ev else engines.normalize_event(ev, self.agy))
             at = self.rollout.last_event_ts if "payload" in ev else parse_ts(ev.get("timestamp"))
             if at is not None and (self.last_event_ts is None or at > self.last_event_ts):
                 self.last_event_ts = at
@@ -451,11 +455,11 @@ class LogState:
         self._legacy_feed(pos, line, typ)
 
     def _common(self, pos, ev):
-        self.engine = "codex"
+        self.engine = ev.get("_engine") or "codex"
         typ = ev.get("type")
         if typ == "codex_turn_start" or typ == "system" and ev.get("subtype") == "turn_start":
-            self.codex_turns += 1
-            self.codex_run_turns += 1
+            self.user_turns += 1
+            self.user_run_turns += 1
             self.running = True
             self.last_result = None
             self.pending.clear()
@@ -463,11 +467,10 @@ class LogState:
         if typ == "codex_context":
             self.model, self.effort = ev.get("model"), ev.get("effort")
             return
-        usage = ev.get("codex_usage")
+        usage = ev.get("agy_usage") if self.engine == "agy" else ev.get("codex_usage")
         if isinstance(usage, dict):
-            # Codex counts are cumulative per thread, and a resumed run logs the same thread again: keep the latest
-            # count of each thread, never add runs of one thread together.
-            self.usage_by_sid[self.codex_sid] = dict(usage)
+            # Keep the latest cumulative reading per session.
+            self.usage_by_sid[self.usage_sid] = dict(usage)
             self._sum_usage()
         if isinstance(ev.get("context_tokens"), int):
             # Codex's total input usage sums every model call. Only the most
@@ -478,9 +481,11 @@ class LogState:
         if isinstance(ev.get("codex_rate_limits"), dict):
             self.codex_rate_limits = ev["codex_rate_limits"]
         if typ == "system" and ev.get("subtype") == "init":
-            self.codex_run_turns = 0
+            self.user_run_turns = 0
             if isinstance(ev.get("session_id"), str):
-                self.codex_sid = ev["session_id"]
+                self.usage_sid = ev["session_id"]
+        if self.engine == "agy" and typ == "result" and ev.get("result"):
+            self.last_text = one_line(ev["result"])[:700]
         if typ == "result" and not ev.get("result"):
             errors = ev.get("errors") or []
             detail = "; ".join(str(err.get("message") or err) if isinstance(err, dict) else str(err)
@@ -545,7 +550,7 @@ class LogState:
             return
         if isinstance(ev.get("effort"), str):
             self.effort = ev["effort"]
-        if self.engine != "codex":
+        if self.engine not in ("codex", "agy"):
             mid = msg.get("id")
             if mid:
                 self.turn_ids.add(mid)
@@ -580,6 +585,8 @@ class LogState:
 
 
 def event_type(line: bytes) -> bytes:
+    if re.match(rb'^\{\s*"event"\s*:', line):
+        return b"agy.event"
     m = _TYPE_RE.match(line)
     if m:
         return m.group(1)
@@ -706,6 +713,7 @@ class Feed:
         self.items, self.tool_names, self.done_ids = [], {}, set()
         self.ino, self.offset, self.version, self.truncated = None, 0, 0, False
         self.rollout = codex_rollouts.Normalizer()
+        self.agy = agy_worker.Normalizer()
 
     def update(self) -> None:
         try:
@@ -715,6 +723,7 @@ class Feed:
         if st.st_ino != self.ino or st.st_size < self.offset:
             self.items, self.tool_names, self.done_ids, self.offset, self.truncated = [], {}, set(), 0, False
             self.rollout = codex_rollouts.Normalizer()
+            self.agy = agy_worker.Normalizer()
             self.ino = st.st_ino
         if st.st_size <= self.offset:
             return
@@ -734,7 +743,7 @@ class Feed:
                     if typ in (b"assistant", b"user", b"result", b"system", b"session_meta", b"response_item", b"event_msg", b"turn_context") or b"." in typ:
                         ev = _loads(line)
                         if ev:
-                            normalized = self.rollout.events(ev) if "payload" in ev else engines.normalize_event(ev)
+                            normalized = self.rollout.events(ev) if "payload" in ev else engines.normalize_event(ev, self.agy)
                             for common in normalized:
                                 if common.get("type") == "result" and not common.get("result") and common.get("errors"):
                                     common = {**common, "result": "; ".join(str(err.get("message") or err) if isinstance(err, dict) else str(err)
@@ -1190,7 +1199,7 @@ class Collector:
             "ctx_tokens": ls.ctx or None,
             "ctx_source": ls.ctx_source, "context_window": ls.context_window,
             "usage_tokens": ls.usage_tokens, "usage_scope": ls.usage_scope, "codex_rate_limits": ls.codex_rate_limits,
-            "turns_kind": "user" if ls.engine == "codex" else "model",
+            "turns_kind": "user" if ls.engine in ("codex", "agy") else "model",
             "cost_usd": None if ls.cost_sum is None else round(ls.cost_sum, 4),
             "result": None if not res else {"subtype": res.get("subtype"), "is_error": bool(res.get("is_error")),
                                             "num_turns": res.get("num_turns"), "text": str(res.get("result") or (ls.last_text if ls.engine == "codex" else ""))[:400]},
@@ -1258,7 +1267,7 @@ class Collector:
             "ctx_tokens": ls.ctx or None,
             "ctx_source": ls.ctx_source, "context_window": ls.context_window,
             "usage_tokens": ls.usage_tokens, "usage_scope": ls.usage_scope, "codex_rate_limits": ls.codex_rate_limits,
-            "turns_kind": "user" if ls.engine == "codex" else "model",
+            "turns_kind": "user" if ls.engine in ("codex", "agy") else "model",
             "cost_usd": None,
             "result": None if status is None else {"subtype": status, "is_error": state == "error", "num_turns": None,
                                                    "text": terminal_text[:400]},
@@ -1742,9 +1751,11 @@ def card_rows(a: dict, width: int) -> list:
             + (f" (+{a['sub_turns']} sub-agent turns)" if a["sub_turns"] else ""), f"ctx {fmt_k(a['ctx_tokens'])}",
             f"$ {fmt_cost(a['cost_usd'])}", f"runs {a['runs']}"]
     rows += wrap_rows(" · ".join(bits), width, "dim", " ", "   ")
-    if a.get("engine") == "codex":
+    if a.get("engine") in ("codex", "agy"):
         usage = a.get("usage_tokens") or {}
-        rows += wrap_rows(f"Codex: user turns · input usage {'≈' if a.get('usage_scope') == 'partial' else ''}{fmt_k(usage.get('input_tokens'))} across model calls"
+        engine_name = "Gemini" if a["engine"] == "agy" else "Codex"
+        input_label = "uncached input" if a["engine"] == "agy" else "input usage"
+        rows += wrap_rows(f"{engine_name}: user turns · {input_label} {'≈' if a.get('usage_scope') == 'partial' else ''}{fmt_k(usage.get('input_tokens'))} across model calls"
                           + (" · ctx is the last model input" if a.get("ctx_source") else " · context size unavailable"),
                           width, "dim", " ", "   ", 3)
     if a["title"]:

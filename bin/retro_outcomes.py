@@ -21,8 +21,8 @@ DEFINITION = {
     "descriptive_tokens": "observed tokens by completion or legacy cohort; unknown usage boundary reported separately",
     "assignment": "root assignment in [since, until); evidence through assignment + 7 days",
     "visibility": "recorded_at <= cutoff",
-    "tokens": "input including cache plus output; Claude all-model deltas; Codex cumulative usage deltas",
-    "turns": ["claude_result_turns", "codex_turn_started"],
+    "tokens": "input including cache plus output; Claude all-model deltas; Codex and agy cumulative usage deltas",
+    "turns": ["claude_result_turns", "codex_turn_started", "agy_user_input"],
     "review": "first primary report per artifact; reported counts",
     "ci": "first eligible CI attempt per applicable artifact",
 }

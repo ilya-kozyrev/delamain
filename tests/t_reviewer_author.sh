@@ -86,4 +86,21 @@ CODEX_THREAD_ID=probe CODEX_BIN=$P/bin/missing $B/hub reviewer --author claude/o
 check "$(jf '["--engine claude" in d["start"], "codex" in d["start"]]' < $P/d4b.json)" "[True, False]" "negative: Claude author, no codex CLI, Codex host -> Claude named explicitly, no Codex launch"
 $B/hub reviewer --json 2>/dev/null > $P/d5.json
 check "$(jf '"--engine" in d["start"]' < $P/d5.json)" False "negative: no --author: the default is unchanged (host engine)"
+
+# A Gemini author may use either vendor. The same-vendor skill is skipped before its check.
+mkdir -p "$R/stage-a/agents/gemini-role"
+echo '{"engine":"agy","model":"gemini-4-hydrogen-low"}' > "$R/stage-a/agents/gemini-role/meta.json"
+cat > "$R/config.json" <<JSON
+{"AGENT_HUB_REVIEWERS":[
+ {"name":"google","kind":"skill","skill":"delamain:agy-review","check":"touch $P/google-ran"},
+ {"name":"anthropic","kind":"agent","engine":"claude","model":"opus"},
+ {"name":"openai","kind":"agent","engine":"codex","model":"astra"}]}
+JSON
+CODEX_BIN=$P/bin/codex "$B/hub" reviewer --stage stage-a --author gemini-role --all --json > "$P/google.json"
+check $? 0 "a role with engine agy can be the author"
+check "$(jf '[d["author"]["engine"], [(e["name"], e["available"]) for e in d["entries"]]]' < "$P/google.json")" \
+  "['agy', [('google', False), ('anthropic', True), ('openai', True)]]" "both vendors can review an agy author; Google cannot"
+test ! -e "$P/google-ran"; check $? 0 "same-vendor review check is skipped"
+CODEX_BIN=$P/bin/codex "$B/hub" reviewer --stage stage-a --author gemini-role --second --json > "$P/google2.json"
+check "$(jf '[d["primary"], d["chosen"]]' < "$P/google2.json")" "['anthropic', 'openai']" "second review for an agy author also skips Google"
 exit $fail

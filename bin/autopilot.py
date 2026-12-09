@@ -502,7 +502,7 @@ def instruction(stage: str, model: Optional[str], mode: Optional[str], cwd: Opti
     when = ("Hand over now; acknowledge the owner" if now_block else
             "At the next quiet point, hand over; acknowledge the owner and finish any already-active atomic "
             "merge, lock or message operation first")
-    if engines.selected(hc.setting("AGENT_HUB_SUCCESSOR_ENGINE"), cwd) == "codex":
+    if engines.selected(hc.setting("AGENT_HUB_SUCCESSOR_ENGINE"), cwd, coordinator=True) == "codex":
         context = codex_context()
         model = codex_model(None, context, Path(cwd or os.getcwd()))
         # Hook inputs may carry Claude-shaped permission names; inherit the exact Codex rollout at execution.
@@ -1291,7 +1291,7 @@ def succeed(stage: str, n: int, handoff: Path, model: Optional[str], mode: Optio
     retry = (load_state(stage).get("pending") or {}) if again or replace else {}
     if retry.get("n") != succ or (retry.get("taken_over") and not replace):
         retry = {}  # --replace starts from the record of a successor that took over; --again only from one that did not
-    engine = engines.selected(engine or hc.setting("AGENT_HUB_SUCCESSOR_ENGINE") or retry.get("engine"), cwd)
+    engine = engines.selected(engine or hc.setting("AGENT_HUB_SUCCESSOR_ENGINE") or retry.get("engine"), cwd, coordinator=True)
     if surface not in ("auto", "desktop", "cli"):
         raise hc.UsageError("--surface: auto, desktop or cli")
     if headless and surface == "desktop":

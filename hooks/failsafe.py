@@ -15,6 +15,7 @@ the result of a tool that already ran). Every hook of this plugin is a guard tha
     gave up let the action through. $AGENT_HUB_HOOK_DEADLINE_S overrides it (the tests; a value outside (0, 60] is ignored).
 
 A deliberate decision is not affected: a hook that printed its deny and then failed still delivers the deny.
+The agy shell adapter supplies a deny document as its fallback and uses a shorter deadline than its shell wrapper.
 
 The wrapper also keeps the durable record of those decisions: once a deny (or ask, or block) is delivered it appends
 one line `{ts, hook, decision, reason, session, tag, program}` to `<state dir>/guard-decisions.jsonl` (the last
@@ -123,6 +124,12 @@ def _record(answer) -> None:
             event = {}
         tool_input = event.get("tool_input")
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
+        session = event.get("session_id")
+        if sys.argv[1:2] == ["agy"]:
+            call = event.get("toolCall") or {}
+            args = call.get("args") or {}
+            command = args.get("CommandLine" if call.get("name") == "run_command" else "Input")
+            session = event.get("rootConversationId") or event.get("conversationId")
         match = _ASSIGN.match(command) if isinstance(command, str) else None
         raw = match.group(1) if match else ""
         program = "" if "=" in raw else os.path.basename(raw)  # `VAR=/x/secret ; cmd`: the assignment is no program
@@ -133,7 +140,7 @@ def _record(answer) -> None:
         reason = reason.splitlines()[0][:REASON_CHARS] if isinstance(reason, str) and reason.strip() else ""  # the headline: later lines can quote the command
         hook = os.path.basename(sys.argv[0]) + "".join(" " + a for a in sys.argv[1:2])
         record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "hook": hook, "decision": decision, "reason": reason,
-                  "session": event.get("session_id") if isinstance(event.get("session_id"), str) else "",
+                  "session": session if isinstance(session, str) else "",
                   "tag": os.environ.get("HUB_TAG", ""), "program": program}
         root = os.environ.get("PLUGIN_ROOT") or os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
         sys.path.insert(0, os.path.join(root, "bin"))
@@ -173,28 +180,42 @@ def _record(answer) -> None:
         pass
 
 
+def _deliver(text):
+    # JSON is UTF-8 whatever the locale; a lone surrogate must not lose the answer.
+    real = _state["stdout"]
+    if hasattr(real, "buffer"):
+        real.flush()
+        real.buffer.write(text.encode("utf-8", "replace"))
+        real.buffer.flush()
+    else:
+        real.write(text)
+        real.flush()
+    _state["delivered"] = True
+
+
 def _finish() -> None:
-    """At exit: deliver a complete JSON answer, if there is one, record it, and leave with status 0."""
-    real, buf = _state.get("stdout"), _state.get("buffer")
+    """Deliver one complete answer, record it, and leave with status 0."""
+    fallback = _state.get("fallback")
     answer = None
     try:
-        sys.stdout = real
-        text = buf.getvalue()
+        sys.stdout = _state["stdout"]
+        text = _state["buffer"].getvalue()
         if text.strip():
-            answer = json.loads(text)  # a half-written document is no answer
-            data = text.encode("utf-8", "replace")  # JSON is UTF-8 whatever the locale; a lone surrogate must not lose the answer
-            if hasattr(real, "buffer"):
-                real.flush()
-                real.buffer.write(data)
-                real.buffer.flush()
-            else:
-                real.write(text)
-                real.flush()
-            _state["delivered"] = True  # the deadline timer must not report a give-up for what is already out
-    except BaseException:  # noqa: BLE001 — nothing is delivered, which means "no decision"
+            answer = json.loads(text)
+            if fallback is not None and (not isinstance(answer, dict) or answer.get("decision") not in ("allow", "deny")):
+                answer = None
+            if answer is not None or fallback is None:
+                _deliver(text)
+    except BaseException:  # noqa: BLE001
         pass
+    if not _state.get("delivered") and fallback is not None:
+        answer = fallback
+        try:
+            _deliver(json.dumps(answer) + "\n")
+        except BaseException:  # noqa: BLE001
+            pass
     if _state.get("delivered"):
-        _record(answer)  # the timer is still armed: a hung write is cut at the deadline, the answer is already out
+        _record(answer)  # a hung write is cut at the deadline, with the answer already out
     timer = _state.get("timer")
     if timer is not None:
         timer.cancel()
@@ -208,22 +229,32 @@ def _finish() -> None:
 def _give_up() -> None:
     if _state.get("delivered"):
         os._exit(0)
-    try:  # a guard that gave up lets the action through: leave a trace
-        print(f"delamain: {os.path.basename(sys.argv[0])} gave up after {deadline_s():g} s: no decision", file=sys.stderr, flush=True)
+    fallback = _state.get("fallback")
+    try:
+        if fallback is not None:
+            _deliver(json.dumps(fallback) + "\n")
+        decision = "denied" if fallback is not None else "no decision"
+        print(f"delamain: {os.path.basename(sys.argv[0])} gave up after {_state['deadline']:g} s: {decision}",
+              file=sys.stderr, flush=True)
+        if fallback is not None:
+            _record(fallback)
     except BaseException:  # noqa: BLE001
         pass
-    os._exit(0)  # the buffered output is dropped with the process
+    os._exit(0)
 
 
-def install() -> None:
+def install(*, fallback=None, max_deadline_s=None) -> None:
     """Arm the fail-safe for this hook process. Call once, before anything that can fail."""
     if _state:
         return
-    _state["stdout"], _state["buffer"] = sys.stdout, io.StringIO()
+    deadline = deadline_s()
+    if max_deadline_s is not None:
+        deadline = min(deadline, max_deadline_s)
+    _state.update(stdout=sys.stdout, buffer=io.StringIO(), fallback=fallback, deadline=deadline)
     sys.stdout = _state["buffer"]
     if sys.stdin is not None:
         _state["stdin"] = sys.stdin = _TeeStdin(sys.stdin)
-    timer = threading.Timer(deadline_s(), _give_up)
+    timer = threading.Timer(deadline, _give_up)
     timer.daemon = True
     timer.start()
     _state["timer"] = timer

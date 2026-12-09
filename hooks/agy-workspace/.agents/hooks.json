@@ -1,0 +1,17 @@
+{
+  "delamain-board-locks": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "^(run_command|send_command_input|manage_task)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${HUB_BIN:-}\" ] && [ -r \"$HUB_BIN/../hooks/agy-guard.sh\" ]; then /bin/sh \"$HUB_BIN/../hooks/agy-guard.sh\"; else printf '%s\\n' '{\"decision\":\"deny\",\"reason\":\"Delamain agy shell guard is unavailable\"}'; fi",
+            "timeout": 13
+          }
+        ]
+      }
+    ]
+  }
+}
