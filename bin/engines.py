@@ -292,12 +292,12 @@ def codex_argv(meta, prompt=None, resume=False):
     return args + ["-"]
 
 
-def normalize_event(ev):
+def normalize_event(ev, agy=None):
     """Return zero or more common events; Codex usage is explicitly cumulative."""
     if not isinstance(ev, dict):
         return []
     if "event" in ev and "type" not in ev:
-        return agy_worker.normalize(ev)
+        return agy.events(ev) if agy is not None else agy_worker.normalize(ev)
     kind = ev.get("type", "")
     if kind == "thread.started":
         return [{"type": "system", "subtype": "init", "session_id": ev.get("thread_id"), "_engine": "codex"}]

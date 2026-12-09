@@ -42,8 +42,9 @@ are separate controls.
 
 Install [Antigravity CLI](https://antigravity.google/docs/cli/) and sign in once in an interactive `agy` session.
 Confirm that `agy models` lists the expected Gemini model. Delamain uses `agy` on `PATH`; set
-`AGENT_HUB_AGY_BIN` to select an executable explicitly. The worker stream and shell lock hook were verified
-on macOS with agy 1.5.27. Delamain loads its bundled hook workspace on each run. See
+`AGENT_HUB_AGY_BIN` to select an executable explicitly. Gemini workers require agy 1.5.27 or newer.
+The worker stream and shell guard were verified on macOS with agy 1.5.27. Delamain provides a fresh read-only
+copy of its hooks workspace for each run. See
 [Gemini executors through agy](reference.md#gemini-executors-through-agy) for the launch and guard options.
 
 ### Selecting Python for terminal tools

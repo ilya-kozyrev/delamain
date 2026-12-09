@@ -9,6 +9,10 @@ import sys
 import time
 
 args = sys.argv[1:]
+if args == ["--version"]:
+    print(os.environ.get("FAKE_AGY_VERSION", "1.5.27"))
+    sys.exit(0)
+
 if args == ["models"]:
     if os.environ.get("FAKE_AGY_NO_CATALOG"):
         sys.exit(1)
@@ -27,13 +31,19 @@ if args == ["usage", "--json"]:
     print(json.dumps({"command": {"data": {"groups": [{"buckets": buckets}]}}}))
     sys.exit(0)
 
-hook = Path(args[args.index("--add-dir") + 1]) / ".agents" / "hooks.json"
+workspace = Path(args[args.index("--add-dir") + 1])
+hook = workspace / ".agents" / "hooks.json"
+assert workspace.name.startswith("agy-hooks-")
+assert all(p.stat().st_mode & 0o222 == 0 for p in (workspace, hook.parent, hook))
 config = json.loads(hook.read_text())["delamain-board-locks"]
 registered = [dict(config, name="delamain-board-locks", source=str(hook), actions=[
     {**h["hooks"][0], "matcher": h["matcher"], "event": "PreToolUse"} for h in config["PreToolUse"]])]
 if "/hooks" in args:
     if os.environ.get("FAKE_AGY_NO_HOOK"):
         registered[0]["enabled"] = False
+    if os.environ.get("FAKE_AGY_MODIFY_HOOK"):
+        hook.chmod(0o600)
+        hook.write_bytes(hook.read_bytes() + b"\n")
     print(json.dumps({"command": {"data": {"hooks": registered}}}))
     sys.exit(0)
 
@@ -57,9 +67,12 @@ if os.environ.get("FAKE_AGY_STOP"):
     time.sleep(120)
 if not resuming and os.environ.get("FAKE_AGY_CHECK_LOCK"):
     command = registered[0]["actions"][0]["command"]
-    for cmd, expected in (("touch denied.txt", "deny"), ("touch allowed.txt", "allow")):
-        event = {"conversationId": sid, "cwd": os.getcwd(),
-                 "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
+    for name, field, cmd, expected in (("run_command", "CommandLine", "touch denied.txt", "deny"),
+                                        ("run_command", "CommandLine", "touch allowed.txt", "allow"),
+                                        ("send_command_input", "Input", "touch denied.txt\n", "deny"),
+                                        ("send_command_input", "Input", "true\n", "allow"),
+                                        ("send_command_input", "Input", "pkill -f fixture-only\n", "deny")):
+        event = {"conversationId": sid, "cwd": os.getcwd(), "toolCall": {"name": name, "args": {field: cmd}}}
         decision = json.loads(subprocess.check_output(command, input=json.dumps(event), text=True, shell=True))
         assert decision["decision"] == expected, decision
     subprocess.run([os.environ["HUB_BIN"] + "/jlog", "@hub DONE mock agy wrote a status line"], check=True,

@@ -2074,25 +2074,24 @@ def role_for_session(stage: str, sid: str) -> Optional[tuple]:
 
 def session_id() -> str:
     """Identity of the current host session, also usable from detached workers."""
-    if os.environ.get("AGENT_HUB_ENGINE") == "agy":
+    host_id = os.environ.get("CODEX_THREAD_ID", "").strip() or os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+    if host_id:
+        return host_id
+    sid = os.environ.get("AGENT_SESSION_ID", "").strip()
+    log = os.environ.get("AGENT_AGY_LOG")
+    if not sid and log:
         # The CLI chooses the conversation ID after process creation. Tools in its first turn can read its init line.
-        sid = os.environ.get("AGENT_SESSION_ID", "").strip()
-        log = os.environ.get("AGENT_AGY_LOG")
-        if not sid and log:
-            try:
-                with open(log, "rb") as fh:
-                    fh.seek(int(os.environ.get("AGENT_LOG_OFFSET", "0")))
-                    event = json.loads(fh.readline())
-                if event.get("event") == "init":
-                    candidate = event.get("conversation_id")
-                    if isinstance(candidate, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", candidate):
-                        sid = candidate
-            except (OSError, ValueError, AttributeError):
-                pass
-        return sid
-    if os.environ.get("AGENT_HUB_ENGINE") == "codex" or os.environ.get("CODEX_THREAD_ID"):
-        return os.environ.get("CODEX_THREAD_ID", "").strip() or os.environ.get("AGENT_SESSION_ID", "").strip()
-    return os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip() or os.environ.get("AGENT_SESSION_ID", "").strip()
+        try:
+            with open(log, "rb") as fh:
+                fh.seek(int(os.environ.get("AGENT_LOG_OFFSET", "0")))
+                event = json.loads(fh.readline())
+            if event.get("event") == "init":
+                candidate = event.get("conversation_id")
+                if isinstance(candidate, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", candidate):
+                    sid = candidate
+        except (OSError, ValueError, AttributeError):
+            pass
+    return sid
 
 
 def role_for_caller(stage: str) -> Optional[tuple]:

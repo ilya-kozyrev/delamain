@@ -89,6 +89,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import hubcore as hc  # noqa: E402
+import agy_worker
 import engines  # noqa: E402
 import model_catalog  # noqa: E402
 import codex_rollouts  # noqa: E402
@@ -374,6 +375,7 @@ class LogState:
         self.usage_by_sid = {}            # thread id -> its latest cumulative token usage
         self.model_usage = None           # the last result's modelUsage: per model, its contextWindow among others
         self.rollout = codex_rollouts.Normalizer()
+        self.agy = agy_worker.Normalizer()
         self.last_event_ts = None
         self.native_rollout = False
 
@@ -443,7 +445,7 @@ class LogState:
                 return
             if "payload" in ev:
                 self.native_rollout = True
-            normalized = (self.rollout.events(ev) if "payload" in ev else engines.normalize_event(ev))
+            normalized = (self.rollout.events(ev) if "payload" in ev else engines.normalize_event(ev, self.agy))
             at = self.rollout.last_event_ts if "payload" in ev else parse_ts(ev.get("timestamp"))
             if at is not None and (self.last_event_ts is None or at > self.last_event_ts):
                 self.last_event_ts = at
@@ -711,6 +713,7 @@ class Feed:
         self.items, self.tool_names, self.done_ids = [], {}, set()
         self.ino, self.offset, self.version, self.truncated = None, 0, 0, False
         self.rollout = codex_rollouts.Normalizer()
+        self.agy = agy_worker.Normalizer()
 
     def update(self) -> None:
         try:
@@ -720,6 +723,7 @@ class Feed:
         if st.st_ino != self.ino or st.st_size < self.offset:
             self.items, self.tool_names, self.done_ids, self.offset, self.truncated = [], {}, set(), 0, False
             self.rollout = codex_rollouts.Normalizer()
+            self.agy = agy_worker.Normalizer()
             self.ino = st.st_ino
         if st.st_size <= self.offset:
             return
@@ -739,7 +743,7 @@ class Feed:
                     if typ in (b"assistant", b"user", b"result", b"system", b"session_meta", b"response_item", b"event_msg", b"turn_context") or b"." in typ:
                         ev = _loads(line)
                         if ev:
-                            normalized = self.rollout.events(ev) if "payload" in ev else engines.normalize_event(ev)
+                            normalized = self.rollout.events(ev) if "payload" in ev else engines.normalize_event(ev, self.agy)
                             for common in normalized:
                                 if common.get("type") == "result" and not common.get("result") and common.get("errors"):
                                     common = {**common, "result": "; ".join(str(err.get("message") or err) if isinstance(err, dict) else str(err)

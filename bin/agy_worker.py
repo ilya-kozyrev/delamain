@@ -3,6 +3,11 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
 
 import agy_cli
 import hubcore as hc
@@ -10,9 +15,23 @@ import hubcore as hc
 EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
 FAMILIES = ("neon", "carbon", "hydrogen")
 MODEL = re.compile(rf"gemini-4-({'|'.join(FAMILIES)})-({'|'.join(EFFORTS)})")
-HOOK_WORKSPACE = hc.BIN.parent / "hooks" / "agy-workspace"
+MIN_VERSION = (1, 5, 27)
+HOOK_FILE = Path(".agents/hooks.json")
+SHIPPED_HOOK = hc.BIN.parent / "hooks" / "agy-workspace" / HOOK_FILE
 HOOK_NAME = "delamain-board-locks"
-HOOK_COMMAND = '"$HUB_BIN/run-python" "$HUB_BIN/../hooks/board_locks.py" agy'
+HOOK_MATCHER = "^(run_command|send_command_input)$"
+HOOK_COMMAND = (
+    'if [ -n "${HUB_BIN:-}" ] && [ -r "$HUB_BIN/../hooks/agy-guard.sh" ]; then '
+    r'''/bin/sh "$HUB_BIN/../hooks/agy-guard.sh"; else printf '%s\n' '''
+    """'{"decision":"deny","reason":"Delamain agy shell guard is unavailable"}'; fi"""
+)
+
+
+@dataclass(frozen=True)
+class Launch:
+    binary: str
+    workspace: Path
+    warning: str
 
 
 def model_names(given):
@@ -38,6 +57,10 @@ def binary(cwd):
     path = agy_cli.agy_binary(cwd)
     if not path:
         raise hc.Failure("agy not found on PATH (set AGENT_HUB_AGY_BIN)")
+    version = hc.cli_version(path, cwd, persist=False)
+    if not version or version < MIN_VERSION:
+        found = hc.fmt_version(version) if version else "unknown version"
+        raise hc.Failure(f"agy worker requires agy {hc.fmt_version(MIN_VERSION)} or newer (found {found})")
     return path
 
 
@@ -49,42 +72,146 @@ def check_model(path, model):
         raise hc.UsageError(agy_cli.not_listed(model, "--model / --effort", ids))
 
 
-def tool_args():
+def tool_args(workspace):
     return ["--dangerously-skip-permissions", "--settings", '{"enableTerminalSandbox":false}',
-            "--add-dir", str(HOOK_WORKSPACE)]
+            "--add-dir", str(workspace)]
 
 
-def check_hook(path, cwd, allow_unguarded=False):
-    """Confirm this CLI and workspace discovered the bundled PreToolUse hook before launching a model."""
-    reply = agy_cli.json_command(path, [*tool_args(), "-p", "/hooks", "--output-format", "json"], cwd,
-                                 env=hc.child_env())
-    hooks = reply.get("hooks") or []
-    source = (HOOK_WORKSPACE / ".agents" / "hooks.json").resolve()
-    for hook in hooks:
-        if (not isinstance(hook, dict) or hook.get("name") != HOOK_NAME or hook.get("enabled") is not True
-                or hook.get("source") not in (str(source), str(HOOK_WORKSPACE / ".agents" / "hooks.json"))):
-            continue
-        if any(isinstance(action, dict) and action.get("event") == "PreToolUse" and action.get("matcher") == "^run_command$"
-               and action.get("type") == "command" and action.get("command") == HOOK_COMMAND
-               for action in (hook.get("actions") or [])):
+def remove_workspace(workspace):
+    """Remove a run's private hook copy, making only the owned directories writable for cleanup."""
+    try:
+        if workspace.is_symlink() or not workspace.is_dir():
+            return
+        workspace.chmod(0o700)
+        config = workspace / HOOK_FILE.parent
+        if not config.is_symlink() and config.is_dir():
+            config.chmod(0o700)
+        shutil.rmtree(workspace)
+    except OSError as exc:
+        hc.warn(f"could not clean up agy hook workspace {workspace}: {exc}")
+
+
+def prepare_run(path, cwd, env, allow_unguarded=False, parent=None):
+    try:
+        workspace = Path(tempfile.mkdtemp(prefix="agy-hooks-", dir=parent)).resolve()
+    except OSError as exc:
+        raise hc.Failure(f"could not create agy hook workspace: {exc}") from None
+    try:
+        source = workspace / HOOK_FILE
+        source.parent.mkdir()
+        source.write_bytes(SHIPPED_HOOK.read_bytes())
+        source.chmod(0o400)
+        source.parent.chmod(0o500)
+        workspace.chmod(0o500)
+        warning = check_hook(path, cwd, workspace, dict(env, AGENT_HUB_ENGINE="agy"), allow_unguarded)
+        return Launch(path, workspace, warning)
+    except OSError as exc:
+        remove_workspace(workspace)
+        raise hc.Failure(f"could not prepare agy hook workspace: {exc}") from None
+    except BaseException:
+        remove_workspace(workspace)
+        raise
+
+
+def hook_matches_shipped(source):
+    try:
+        paths = (source, source.parent, source.parent.parent)
+        return (all(not path.is_symlink() and not path.stat().st_mode & 0o222 for path in paths)
+                and source.read_bytes() == SHIPPED_HOOK.read_bytes())
+    except OSError:
+        return False
+
+
+def hook_registered(hooks, source):
+    return any(isinstance(hook, dict) and hook.get("name") == HOOK_NAME and hook.get("enabled") is True
+               and hook.get("source") == str(source)
+               and any(isinstance(action, dict) and action.get("event") == "PreToolUse"
+                       and action.get("matcher") == HOOK_MATCHER and action.get("type") == "command"
+                       and action.get("command") == HOOK_COMMAND for action in (hook.get("actions") or []))
+               for hook in hooks)
+
+
+def hook_controls(cwd, env):
+    """Run the exact registered command. Use a private state dir for the deliberate test denial."""
+    with tempfile.TemporaryDirectory(prefix="agy-hook-control-") as state:
+        probe_env = dict(env, AGENT_HUB_STATE_DIR=state)
+        for args, decision in (({"CommandLine": "true"}, "allow"), ({}, "deny")):
+            event = {"hookEventName": "PreToolUse", "cwd": str(cwd), "conversationId": "delamain-preflight",
+                     "toolCall": {"name": "run_command", "args": args}}
+            try:
+                reply = subprocess.run(["/bin/sh", "-c", HOOK_COMMAND], input=json.dumps(event), text=True,
+                                       capture_output=True, timeout=9.5, cwd=cwd, env=probe_env)
+                if reply.returncode != 0:
+                    return False
+                answer = json.loads(reply.stdout)
+                if not isinstance(answer, dict) or answer.get("decision") != decision:
+                    return False
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return False
+    return True
+
+
+def check_hook(path, cwd, workspace, env, allow_unguarded=False):
+    """Verify the exact copy, CLI registration and both decisions before starting or resuming a worker."""
+    source = workspace / HOOK_FILE
+    if not hook_matches_shipped(source):
+        problem = "agy hook workspace differs from the shipped configuration"
+    else:
+        reply = agy_cli.json_command(path, [*tool_args(workspace), "-p", "/hooks", "--output-format", "json"], cwd,
+                                     env=env)
+        hooks = reply.get("hooks") or []
+        if not hook_registered(hooks, source):
+            problem = "agy did not load the bundled board_locks and kill_guard PreToolUse hook"
+        elif not hook_controls(cwd, env):
+            problem = "agy PreToolUse hook failed its allow or deny control"
+        elif not hook_matches_shipped(source):
+            problem = "agy hook workspace differs from the shipped configuration"
+        else:
             return ""
-    warning = "agy did not load the bundled board_locks PreToolUse hook; shell lock enforcement is unverified"
+    warning = problem + "; shell lock enforcement is unverified"
     if not allow_unguarded:
         raise hc.Failure(warning + " (an explicit --allow-unguarded-agy with --reason overrides this guard)")
     hc.warn(warning + " (--allow-unguarded-agy)")
     return warning
 
 
-def argv(meta, resume=False):
-    args = [binary(meta["cwd"])]
+def argv(meta, prepared, resume=False):
+    args = [prepared.binary]
     if resume:
         args += ["--conversation", meta["session_id"]]
     return args + ["--model", meta["model"], "--input-format", "stream-json",
-                   "--output-format", "stream-json", "--disable-slash-commands", *tool_args()]
+                   "--output-format", "stream-json", "--disable-slash-commands", *tool_args(prepared.workspace)]
 
 
 def stdin_text(prompt):
     return json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+
+
+class Normalizer:
+    """Collect stream-json text deltas by response step until the provider marks the step complete."""
+
+    def __init__(self):
+        self.text = {}
+
+    def events(self, ev):
+        kind = ev.get("event")
+        if kind in ("init", "result"):
+            self.text.clear()
+        if kind != "step_update":
+            return normalize(ev)
+        step = ev.get("step_update")
+        if not isinstance(step, dict) or step.get("step_type") != "agent_response":
+            return normalize(ev)
+        key = (step.get("conversation_id"), step.get("step_index"))
+        delta = step.get("text_delta")
+        if isinstance(delta, str) and delta:
+            self.text.setdefault(key, []).append(delta)
+        if step.get("state") == "ACTIVE":
+            return []
+        text = "".join(self.text.pop(key, ()))
+        if step.get("state") == "DONE" and text.strip():
+            return [{"_engine": "agy", "type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}]
+        return []
 
 
 def normalize(ev):
@@ -109,18 +236,15 @@ def normalize(ev):
     state, step = data.get("state"), data.get("step_type")
     if step == "user_input" and state == "DONE":
         return [dict(common, type="system", subtype="turn_start")]
-    text = data.get("text_delta")
-    if step == "agent_response" and isinstance(text, str) and text.strip():
-        return [dict(common, type="assistant", message={"content": [{"type": "text", "text": text}]})]
     tool = data.get("tool_info")
     if step != "tool" or not isinstance(tool, dict):
         return []
     tid = f"agy-{data.get('step_index')}"
     name = tool.get("name") or data.get("tool_name")
     params = tool.get("parameters") or {}
-    if name == "run_command":
-        name = "Bash"
-        params = {"command": params.get("CommandLine"), "description": params.get("toolSummary")}
+    if name in ("run_command", "send_command_input"):
+        command = params.get("CommandLine" if name == "run_command" else "Input")
+        name, params = "Bash", {"command": command, "description": params.get("toolSummary")}
     if state == "ACTIVE":
         return [dict(common, type="assistant", message={"content": [
             {"type": "tool_use", "id": tid, "name": name, "input": params}]})]

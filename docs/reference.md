@@ -163,12 +163,21 @@ user's rights, including access to the shared Git metadata of linked worktrees. 
 `bypassPermissions` and refuse the Codex sandbox flags. Agy uses its own MCP configuration and accepts
 `--mcp inherit`; `--mcp none` and MCP config files are Claude-only. Gemini runs as an executor from a Claude Code or Codex hub.
 
-Delamain adds its bundled hooks workspace with `--add-dir` and checks agy's `/hooks` before launch and resume.
-The PreToolUse hook passes agy's `run_command` calls through the same board rules as Bash in Claude Code and
-Codex. This covers shell commands the configured rules recognise. If agy does not list the bundled hook as
-enabled, the run is refused, including in repositories with lock rules. An explicit `--allow-unguarded-agy`
-with `--reason` on the original spawn permits launch or resume when discovery fails. Delamain warns and
-journals that override. See [Antigravity CLI prerequisites](install.md#antigravity-cli-for-gemini-workers).
+Delamain gives each run a read-only copy of its hooks workspace through `--add-dir`. Before spawn and resume,
+it compares the copy with the shipped configuration, checks registration through agy's `/hooks`, and runs the
+registered command on an allow and a deny control. The hook passes `run_command` and `send_command_input`
+to `board_locks.py` and `kill_guard.py`. A timeout, missing command text, or handler failure produces a denial.
+The lock check uses the root conversation ID when agy supplies it.
+
+The guards inspect individual shell payloads. The Claude and Codex polling and scan guards do not run in agy.
+Other agy tools, including notebook execution, MCP, scheduled actions and workflows, do not go through this
+shell adapter. Input sent to an existing terminal is checked as submitted, without tracking that terminal's
+working directory or input state. The workspace's read-only modes protect the local copy from incidental edits.
+Agy still runs with the local user's rights.
+
+If the hook cannot be verified, Delamain refuses the run. An explicit `--allow-unguarded-agy` with `--reason`
+on the original spawn permits launch or resume when verification fails. Delamain warns and journals that
+override. See [Antigravity CLI prerequisites](install.md#antigravity-cli-for-gemini-workers).
 
 The prompt goes on stdin as NDJSON. Delamain saves the conversation ID from agy's init event. `agent send` resumes
 that ID after exit, and `agent stop` terminates the worker's process group and retires the role. The brief and

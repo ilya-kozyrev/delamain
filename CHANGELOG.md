@@ -4,7 +4,9 @@
 
 - **Gemini executors through Antigravity CLI.** Launch Neon, Hydrogen or Carbon with `agent spawn --engine agy`,
   see the worker in `agent status` and `agent-top`, and resume its saved conversation with `agent send`.
-  Launch checks the model catalog and the bundled shell lock hook. Dry-run shows the shared Gemini quota.
+  Launch requires agy 1.5.27 or newer and checks the model catalog and both outcomes of its shell hook.
+  The hook applies board locks and the process kill guard to commands and terminal input. Dry-run shows the
+  shared Gemini quota.
   Task outcomes include run token deltas and user turns. An agy author is ineligible for a Google reviewer.
 
 ## 1.0.31 — 2026-12-03

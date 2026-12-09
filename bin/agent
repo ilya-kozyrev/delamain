@@ -189,7 +189,7 @@ model_map = hc.model_map
 
 
 STRIP_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SSE_PORT",
-             "CODEX_THREAD_ID", "AGENT_SESSION_ID", "AGENT_HUB_SLOT", "AGENT_HUB_CODEX_MODEL", "AGENT_HUB_CODEX_EFFORT") + engines.CODEX_APP_ENV
+             "CODEX_THREAD_ID", "AGENT_SESSION_ID", "AGENT_AGY_LOG", "AGENT_HUB_SLOT", "AGENT_HUB_CODEX_MODEL", "AGENT_HUB_CODEX_EFFORT") + engines.CODEX_APP_ENV
 
 FOOTER = """
 ---
@@ -711,9 +711,14 @@ def reported_status(stage, meta, run, final):
 
 
 def capture_end(meta, code=None, observed=False, reason=None):
-    if not meta.get("task_id") or not meta.get("runs"):
+    if not meta.get("runs"):
         return
     run = meta["runs"][-1]
+    workspace = run.get("agy_hook_workspace", "")
+    if isinstance(workspace, str) and re.fullmatch(r"agy-hooks-[a-zA-Z0-9_]+", workspace):
+        agy_worker.remove_workspace(Path(meta["dir"]) / workspace)
+    if not meta.get("task_id"):
+        return
     stage_dir = outcome_stage(meta)
     records, _ = outcomes.read(outcomes.path(stage_dir, meta["task_id"]))
     existing = any(e["run_id"] == run["id"] and e["type"] in outcomes.TERMINAL_TYPES for e in records)
@@ -723,7 +728,8 @@ def capture_end(meta, code=None, observed=False, reason=None):
         return  # status checks need not reparse transcripts of already captured runs
     file = Path(meta["dir"]) / "log.jsonl"
     raw, intact = outcomes.log_events(file, run.get("log_offset", 0))
-    normalized = [ev for obj in raw for ev in engines.normalize_event(obj)]
+    agy = agy_worker.Normalizer()
+    normalized = [ev for obj in raw for ev in engines.normalize_event(obj, agy)]
     boundary = max((i for i, ev in enumerate(normalized)
                     if ev.get("type") == "system" and ev.get("subtype") in ("init", "turn_start")), default=-1)
     current = normalized[boundary + 1:]
@@ -781,13 +787,22 @@ class ReportedResumeFailure(hc.Failure):
     """The launcher already journaled the resume failure while holding the agent lock."""
 
 
-def launch(meta: dict, prompt: str, resume: bool) -> int:
+def launch(meta: dict, prompt: str, resume: bool, agy_run=None) -> int:
+    try:
+        return launch_process(meta, prompt, resume, agy_run)
+    except BaseException:
+        if agy_run is not None:
+            agy_worker.remove_workspace(agy_run.workspace)
+        raise
+
+
+def launch_process(meta: dict, prompt: str, resume: bool, agy_run=None) -> int:
     d = Path(meta["dir"])
     engine = meta.get("engine", "claude")
     if engine == "codex":
         argv = engines.codex_argv(meta, prompt, resume)
     elif engine == "agy":
-        argv = agy_worker.argv(meta, resume)
+        argv = agy_worker.argv(meta, agy_run, resume)
     else:
         argv = claude_argv(meta, resume)
     log = d / "log.jsonl"
@@ -830,6 +845,8 @@ def launch(meta: dict, prompt: str, resume: bool) -> int:
            "kind": "resume" if resume else "spawn", "prompt": stdin_file.name,
            "engine": engine, "requested_model": meta.get("requested_model", meta.get("model")), "effort": meta.get("effort"),
            "log_offset": offset, "resume_reason": meta.pop("next_resume_reason", None)}
+    if agy_run is not None:
+        run["agy_hook_workspace"] = agy_run.workspace.name
     telemetry(outcomes.emit, outcome_stage(meta), meta, run_id, "run_started",
               {k: run[k] for k in ("kind", "engine", "requested_model", "effort", "log_offset", "resume_reason", "journal_day", "journal_offset")} |
               {"session_id": meta.get("session_id")})
@@ -1021,7 +1038,9 @@ def cmd_spawn(a) -> int:
             raise hc.UsageError(f"agy requires --permission-mode {DEFAULT_PERMISSION_MODE}")
         agy_path = agy_worker.binary(cwd)
         agy_worker.check_model(agy_path, a.model)
-        lock_warning = agy_worker.check_hook(agy_path, cwd, a.allow_unguarded_agy)
+        if a.dry_run:
+            probe = agy_worker.prepare_run(agy_path, cwd, child_env(stage, a.tag or a.role), a.allow_unguarded_agy)
+            agy_worker.remove_workspace(probe.workspace)
     else:
         bg_wait_ceiling(cwd)  # a bad value fails before any directory or process exists
     pace_note = pace_advice(stage, engine, model_names, effort,
@@ -1146,9 +1165,11 @@ def cmd_spawn(a) -> int:
     save_meta(stage, a.role, meta)
     try:
         with AgentLock(stage, a.role):
-            if engine == "agy" and wt:
-                lock_warning = agy_worker.check_hook(agy_worker.binary(cwd), cwd, a.allow_unguarded_agy)
-            pid = launch(meta, prompt, resume=False)
+            agy_run = None
+            if engine == "agy":
+                agy_run = agy_worker.prepare_run(agy_path, cwd, child_env(stage, tag), a.allow_unguarded_agy, parent=d)
+                lock_warning = agy_run.warning
+            pid = launch(meta, prompt, resume=False, agy_run=agy_run)
             save_meta(stage, a.role, meta)
     except hc.Failure as e:
         set_aside(d, "failed-")
@@ -1190,10 +1211,11 @@ def read_log(path: Path) -> dict:
         return {"turns": 0, "run_turns": 0, "last_text": "", "result": None, "events": 0, "running_after_result": False,
                 "ctx": 0}
     n = 0
+    agy = agy_worker.Normalizer()
     with fh:
         for raw in fh:
             try:
-                events = engines.normalize_event(json.loads(raw))
+                events = engines.normalize_event(json.loads(raw), agy)
             except ValueError:
                 continue
             for ev in events:
@@ -1532,6 +1554,11 @@ def legacy_effort(meta: dict) -> None:
     meta["effort"] = effort
 
 
+def append_inbox(meta, at, msg):
+    with open(Path(meta["dir"]) / "inbox.md", "a", encoding="utf-8") as fh:
+        fh.write(f"- {at:%Y-%m-%d %H:%M} {msg}\n")
+
+
 def _send_locked(stage: str, a, msg: str) -> int:
     meta = load_meta(stage, a.role)
     if os.environ.get(REPLAY_ENV) == "1" and (a.role not in hc.roles_load(stage)["roles"] or meta.get("stopping")
@@ -1549,20 +1576,15 @@ def _send_locked(stage: str, a, msg: str) -> int:
             legacy_effort(meta)  # likewise a rule that refuses the effort it would get
             if isinstance(meta.get("mcp"), list):  # likewise an MCP config file deleted or broken since the spawn
                 mcp_files(meta["mcp"], f"agent {a.role}'s MCP config")
-        elif meta.get("engine") == "agy":
-            lock_warning = agy_worker.check_hook(agy_worker.binary(meta["cwd"]), meta["cwd"],
-                                                  meta.get("allow_unguarded_agy", False))
         if not a.resume_anyway:
             limit, ctx = spawn_policy.resume_max_ctx(meta["cwd"]), read_log(Path(meta["dir"]) / "log.jsonl")["ctx"]
             if limit and ctx > limit:  # refused before the message is queued
                 raise hc.Failure(spawn_policy.resume_refusal(a.role, ctx, limit))
     t = hc.now()
-    if msg:
-        with open(Path(meta["dir"]) / "inbox.md", "a", encoding="utf-8") as fh:
-            fh.write(f"- {t:%Y-%m-%d %H:%M} {msg}\n")
     if live:
         if not msg:
             raise hc.UsageError("the agent is alive — a message text is required")
+        append_inbox(meta, t, msg)
         log = Path(meta["dir"]) / "log.jsonl"
         meta.setdefault("inbox_unread", []).append({"at": t.isoformat(timespec="seconds"), "msg": msg,
                                                     "log_offset": log.stat().st_size if log.exists() else 0,
@@ -1585,9 +1607,22 @@ def _send_locked(stage: str, a, msg: str) -> int:
                      + "\n".join(f"- {u['at'][11:16]} {u['msg']}" for u in unread))
     if msg:
         parts.append(msg)
+    agy_run = None
+    if meta.get("engine") == "agy":
+        cwd = meta["cwd"]
+        agy_run = agy_worker.prepare_run(agy_worker.binary(cwd), cwd, child_env(stage, meta["tag"]),
+                                         meta.get("allow_unguarded_agy", False), parent=meta["dir"])
+        lock_warning = agy_run.warning
+    if msg:
+        try:
+            append_inbox(meta, t, msg)
+        except OSError:
+            if agy_run is not None:
+                agy_worker.remove_workspace(agy_run.workspace)
+            raise
     pid = launch(meta, "\n\n".join(parts) + "\n\n(A message from the hub. The rules for talking to the hub are at the end of "
                  "the brief above: journal, report, inbox.)",
-                 resume=True)
+                 resume=True, agy_run=agy_run)
     # only what this resume looked at leaves the queue (replayed, or already handled by the log)
     meta["inbox_unread"] = [u for u in meta.get("inbox_unread") or [] if u not in queued]
     save_meta(stage, a.role, meta)
@@ -1745,7 +1780,7 @@ def hand_over_unread(stage: str, role: str) -> None:
     meta = load_meta(stage, role)
     if role not in hc.roles_load(stage)["roles"] or not run_started(meta):
         return
-    env = {k: v for k, v in os.environ.items() if k not in ("AGENT_ROLE", "AGENT_SESSION_ID", "AGENT_LOG_OFFSET", "AGENT_RUN_ID", "AGENT_TASK_ID", "AGENT_EXIT_CODE_FILE")}
+    env = {k: v for k, v in os.environ.items() if k not in ("AGENT_ROLE", "AGENT_SESSION_ID", "AGENT_AGY_LOG", "AGENT_LOG_OFFSET", "AGENT_RUN_ID", "AGENT_TASK_ID", "AGENT_EXIT_CODE_FILE")}
     env.update({"HUB_TAG": "inbox", REPLAY_ENV: "1"})  # the resume line is the plugin's, not the agent's own
     wait = 'i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; shift; exec "$@"'
     with open(Path(meta["dir"]) / "stderr.log", "ab") as err:

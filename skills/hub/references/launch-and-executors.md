@@ -169,7 +169,8 @@ Sol reviewer for Sol-authored work, bring that entry into line with the approved
 Launch Gemini for a trial brief through `agent spawn --engine agy --model <ID> --reason "<pilot reason>"`.
 Select the effort available in `agy models` and check the shared weekly and 5-hour quota with the spawn dry-run.
 The [agy executor reference](../../../docs/reference.md#gemini-executors-through-agy) gives model aliases,
-permissions and hook verification. Use a Claude or Codex reviewer for an agy author.
+permissions and hook verification. The agy shell adapter runs board locks and the process kill guard. The polling
+and scan guards run only in Claude and Codex. Use a Claude or Codex reviewer for an agy author.
 
 | Model family | Suitable work |
 |---|---|

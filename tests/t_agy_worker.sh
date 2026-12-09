@@ -30,6 +30,18 @@ spawn dry --dry-run --model gemini-4-hydrogen-low > dry.out 2>&1
 check $? 2 'changing from the configured engine requires --reason'
 dry --model gemini-4-hydrogen-low --permission-mode acceptEdits
 check $? 2 'restricted permission mode is refused for an agy executor'
+FAKE_AGY_VERSION=1.5.26 dry --model gemini-4-hydrogen-low
+check $? 1 'agy below 1.5.27 is refused'
+grep -q 'requires agy 1.5.27.*found 1.5.26' dry.out
+check $? 0 'the version refusal names the floor and installed version'
+DELAMAIN_PYTHON="$AGENT_HUB_HOME/no-python" dry --model gemini-4-hydrogen-low
+check $? 1 'a listed hook whose command cannot allow is refused'
+grep -q 'failed its allow or deny control' dry.out
+check $? 0 'preflight distinguishes a failed control from missing registration'
+FAKE_AGY_MODIFY_HOOK=1 dry --model gemini-4-hydrogen-low
+check $? 1 'an altered per-run hook copy is refused even when the CLI lists it'
+grep -q 'differs from the shipped configuration' dry.out
+check $? 0 'hook copy verification reports the difference'
 FAKE_AGY_NO_HOOK=1 dry --model gemini-4-hydrogen-low
 check $? 1 'an undiscovered hook blocks launch in a repository with lock rules'
 grep -q 'shell lock enforcement is unverified' dry.out
@@ -85,12 +97,19 @@ python3 - "$B" "$T" "$D" <<'PY'
 import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, str(Path(sys.argv[1]).parent / "hooks"))
 from unittest.mock import patch
+from agy_worker import Normalizer
 from engines import normalize_event, selected
-from hubcore import UsageError
-with patch.dict("os.environ", {"AGENT_HUB_ENGINE": "agy", "CODEX_THREAD_ID": "coordinator"}):
+import hubcore
+from hubcore import UsageError, session_id
+from context_budget import codex_hook_identity
+with patch.dict("os.environ", {"AGENT_HUB_ENGINE": "agy", "CODEX_THREAD_ID": "coordinator",
+                               "AGENT_AGY_LOG": "unused"}):
     assert selected() == "agy"
     assert selected(coordinator=True) == "codex"
+    assert session_id() == "coordinator"
+    assert codex_hook_identity({"session_id": "coordinator"}, None, hubcore)
     try:
         selected("agy", coordinator=True)
     except UsageError:
@@ -98,11 +117,17 @@ with patch.dict("os.environ", {"AGENT_HUB_ENGINE": "agy", "CODEX_THREAD_ID": "co
     else:
         raise AssertionError("agy accepted as a coordinator")
 from task_outcomes import usage
+with patch.dict("os.environ", {"AGENT_HUB_ENGINE": "agy", "CLAUDE_CODE_SESSION_ID": "claude-hub",
+                               "AGENT_AGY_LOG": "unused"}):
+    assert session_id() == "claude-hub"
 fixture = Path(sys.argv[2]) / "fixtures" / "agy-worker-1.5.27.jsonl"
-events = [event for row in fixture.read_text().splitlines() for event in normalize_event(json.loads(row))]
+agy = Normalizer()
+events = [event for row in fixture.read_text().splitlines() for event in normalize_event(json.loads(row), agy)]
 assert [e["model"] for e in events if e.get("subtype") == "init"] == ["gemini-4-hydrogen-low"] * 2
 assert sum(e.get("subtype") == "turn_start" for e in events) == 2
 blocks = [b for e in events for b in e.get("message", {}).get("content", [])]
+texts = [b["text"].strip() for b in blocks if b["type"] == "text"]
+assert len(texts) == 2 and texts[0].startswith("Both controls succeeded:") and texts[1] == "DONE smoke.txt", texts
 assert any(b.get("name") == "Bash" and b["input"]["command"] == "touch denied.txt" for b in blocks)
 assert any(b["type"] == "tool_result" and b["is_error"] and "board_locks" in str(b["content"]) for b in blocks)
 agent = next(a for a in json.load(open("top.json"))["agents"] if a["role"] == "hydrogen")
@@ -112,6 +137,10 @@ assert agent["usage_tokens"]["input_tokens"] == 23133
 assert agent["last_text"] == "DONE smoke.txt"
 d = Path(sys.argv[3])
 meta = json.loads((d / "meta.json").read_text())
+copies = {run["agy_hook_workspace"] for run in meta["runs"]}
+assert len(copies) == 2 and not any((d / name).exists() for name in copies)
+with patch.dict("os.environ", {"AGENT_AGY_LOG": str(d / "log.jsonl")}):
+    assert session_id() == meta["session_id"]
 ledger = next(Path("gemini-run/task-outcomes").glob("*.jsonl"))
 ends = [e["data"] for e in map(json.loads, ledger.read_text().splitlines()) if e["type"] == "run_ended"]
 assert all(e["reported_status"] == "DONE" and e["usage"]["complete"] for e in ends), ends
