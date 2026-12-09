@@ -21,7 +21,7 @@ spawn: `claude -p` with a fixed --session-id, --output-format stream-json --verb
 (default bypassPermissions: nobody is there to approve a tool call; $AGENT_HUB_PERMISSION_MODE or
 --permission-mode changes it), in its own session and process group (setsid): it survives the calling shell and
 the calling session. The prompt (brief and footer, or a resume message) is the run's stdin, read from prompt-<run>.txt, for
-both engines (`claude -p`, `codex exec -`): never argv, which `ps` shows to every `pkill -f`.
+all engines (`claude -p`, `codex exec -`, agy NDJSON): never argv, which `ps` shows to every `pkill -f`.
 The hub home is the caller's, pinned in the agent's $AGENT_HUB_HOME, and granted with `--add-dir <hub home>` when it is not under the agent's cwd (spawn and every
 resume): the agent writes its journal lines and report there without a prompt, also under the Bash sandbox.
 The agent gets HUB_TAG=<tag>, HUB_STAGE and this
@@ -140,6 +140,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import hubcore as hc  # noqa: E402
+import agy_worker
 import engines  # noqa: E402
 import model_catalog  # noqa: E402
 import spawn_hold  # noqa: E402
@@ -785,6 +786,8 @@ def launch(meta: dict, prompt: str, resume: bool) -> int:
     engine = meta.get("engine", "claude")
     if engine == "codex":
         argv = engines.codex_argv(meta, prompt, resume)
+    elif engine == "agy":
+        argv = agy_worker.argv(meta, resume)
     else:
         argv = claude_argv(meta, resume)
     log = d / "log.jsonl"
@@ -807,7 +810,7 @@ def launch(meta: dict, prompt: str, resume: bool) -> int:
     if engine == "claude":
         env[BG_WAIT_ENV] = bg_wait_ceiling(meta["cwd"])
         env.setdefault(hc.IDLE_COMPACT_ENV, hc.IDLE_COMPACT_NEVER)
-    else:
+    elif engine == "codex":
         env.update({"PLUGIN_ROOT": str(hc.BIN.parent), "CLAUDE_PLUGIN_ROOT": str(hc.BIN.parent),
                     "AGENT_HUB_CODEX_MODEL": meta.get("model") or "", "AGENT_HUB_CODEX_EFFORT": meta.get("effort") or ""})
         if env.get("CODEX_HOME"):
@@ -818,7 +821,7 @@ def launch(meta: dict, prompt: str, resume: bool) -> int:
     stdin_file = d / f"prompt-{run_id}.txt"
     fd = os.open(stdin_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(prompt)
+        fh.write(agy_worker.stdin_text(prompt) if engine == "agy" else prompt)
     journal_file = hc.journal_path(meta["stage"], hc.now().date())
     run = {"journal_day": hc.now().date().isoformat(),
            "journal_offset": journal_file.stat().st_size if journal_file.exists() else 0, "id": run_id, "at": hc.now().isoformat(timespec="seconds"),
@@ -867,7 +870,7 @@ def launch(meta: dict, prompt: str, resume: bool) -> int:
     meta["session_id"] = init["session_id"]
     # Codex currently reports only the thread ID at init. Carry the model
     # passed to the CLI alongside it for consumers of the run identity.
-    if engine == "codex" and not init.get("model"):
+    if engine != "claude" and not init.get("model"):
         init["model"] = meta.get("model")
     model = init.get("model")
     if isinstance(model, str) and hc.MODEL_VALUE_RE.fullmatch(model):
@@ -913,10 +916,13 @@ def journal(stage: str, fallback_tag: str, text: str) -> str:
 
 
 def pace_advice(stage: str, engine: str, model_names: list, effort: str, task_class, reason: str, dry: bool,
-                cwd=None) -> str:
+                cwd=None, agy_path=None) -> str:
     """The limit-pace advice for a launch (bin/limit_pace.py), printed before anything starts; a refusal is raised.
     Returns a note for the journal start line when the launch goes ahead over the hard-stop case, else ""."""
     if limit_pace.mode() == "off":
+        return ""
+    if engine == "agy":
+        print("limit pace — before this launch:\n  " + limit_pace.gemini_advice(agy_path))
         return ""
     model = model_names[-1] if engine == "codex" else " ".join(model_names)
     adv = limit_pace.advise(engine, model, effort, stage, limit_pace.read_all(), task_class, reason,
@@ -949,21 +955,31 @@ def cmd_spawn(a) -> int:
     if engine == "claude" and not a.model:
         raise hc.UsageError("--model is required for Claude")
     given_model = a.model or (hc.setting("AGENT_HUB_CODEX_DEFAULT_MODEL", cwd=cwd) if engine == "codex" else None)
-    problem = (hc.model_problem(given_model, cwd) if engine == "claude" else engines.model_problem(given_model, cwd)) if given_model else None
+    problem = None
+    if given_model and engine != "agy":
+        problem = hc.model_problem(given_model, cwd) if engine == "claude" else engines.model_problem(given_model, cwd)
     if problem:
         raise hc.UsageError(f"--model: {problem}")
     given = given_model
     if engine == "claude":
         a.model = model_map(cwd).get(given, given)
-    elif given:
+    elif engine == "codex" and given:
         a.model = engines.resolve_codex_model(given, cwd)
-    allowed_efforts = EFFORTS if engine == "claude" else engines.CODEX_EFFORTS
-    model_names = [n for n in dict.fromkeys([given or "CLI default", a.model or "CLI default"])]
+    allowed_efforts = {"claude": EFFORTS, "codex": engines.CODEX_EFFORTS, "agy": agy_worker.EFFORTS}[engine]
+    model_names = (agy_worker.model_names(given) if engine == "agy" else
+                   list(dict.fromkeys([given or "CLI default", a.model or "CLI default"])))
     default_effort = spawn_policy.default_effort(model_names, allowed_efforts, cwd)
     effort = a.effort or default_effort
+    if engine == "agy":
+        a.model, effort = agy_worker.resolve_model(given, a.effort if given not in agy_worker.FAMILIES else effort)
+        model_names = list(dict.fromkeys([given, a.model, *model_names]))
     if effort not in allowed_efforts:
         raise hc.UsageError(f"effort {effort!r} ({engine}): one of {allowed_efforts}")
     reason = spawn_policy.clean_reason(a.reason)
+    if a.allow_unguarded_agy and (engine != "agy" or not reason):
+        raise hc.UsageError("--allow-unguarded-agy requires the agy engine and --reason")
+    if engine == "agy" and not reason and (engines.configured(cwd) or engines.selected(cwd=cwd)) != engine:
+        raise hc.UsageError("an agy launch that deviates from the default engine requires --reason")
     above_default = spawn_policy.check_reason(model_names, effort, default_effort, allowed_efforts, reason, cwd,
                                               model_unknown=engine == "codex" and not a.model,
                                               engine=a.engine, configured=engines.configured(cwd),
@@ -975,11 +991,11 @@ def cmd_spawn(a) -> int:
     denied = subagent_rules.check_spawn(given or "CLI default", a.model or "CLI default", effort, cwd)
     if denied:
         raise hc.UsageError(denied)
-    if engine == "codex" and a.mcp and a.mcp != "inherit":
+    if engine != "claude" and a.mcp and a.mcp != "inherit":
         # `codex exec -c` cannot switch off the servers of Codex plugins; AGENT_HUB_SPAWN_MCP is for Claude agents
         raise hc.UsageError("--mcp is only supported by the Claude engine")
     mcp = mcp_choice(a.mcp, cwd) if engine == "claude" else None  # before pace_advice, which may journal
-    pace_note = pace_advice(stage, engine, model_names, effort, None if a.task_class == "unknown" else a.task_class, reason, a.dry_run, cwd)
+    agy_path, lock_warning = None, ""
     pmode = a.permission_mode or hc.setting("AGENT_HUB_PERMISSION_MODE", cwd=cwd) or DEFAULT_PERMISSION_MODE
     sandbox = None
     policy = None
@@ -999,8 +1015,16 @@ def cmd_spawn(a) -> int:
         engines.hook_args(cwd)
     elif a.sandbox or a.sandbox_policy:
         raise hc.UsageError("--sandbox and --sandbox-policy are only supported by the Codex engine")
+    elif engine == "agy":
+        if pmode != DEFAULT_PERMISSION_MODE:
+            raise hc.UsageError(f"agy requires --permission-mode {DEFAULT_PERMISSION_MODE}")
+        agy_path = agy_worker.binary(cwd)
+        agy_worker.check_model(agy_path, a.model)
+        lock_warning = agy_worker.check_hook(agy_path, cwd, a.allow_unguarded_agy)
     else:
         bg_wait_ceiling(cwd)  # a bad value fails before any directory or process exists
+    pace_note = pace_advice(stage, engine, model_names, effort,
+                            None if a.task_class == "unknown" else a.task_class, reason, a.dry_run, cwd, agy_path)
     if not brief.is_file():
         raise hc.UsageError(f"--brief {brief}: no such file")
     if a.base and a.worktree is None:
@@ -1016,8 +1040,10 @@ def cmd_spawn(a) -> int:
         old_cli = hc.cli_warning(cli)
         if old_cli:
             hc.warn(old_cli)
-    else:
+    elif engine == "codex":
         print(f"CLI {engines.codex_bin(cwd)} (codex)")
+    else:
+        print(f"CLI {agy_path} (agy)")
     no_plan = plan_warning(stage)
     if no_plan:
         hc.warn(no_plan)
@@ -1032,7 +1058,7 @@ def cmd_spawn(a) -> int:
     if held:
         hc.warn(held)
     if a.dry_run:
-        request = f", asked for {given}" if engine == "codex" and given != a.model else ""
+        request = f", asked for {given}" if engine != "claude" and given != a.model else ""
         print(f"dry run: {a.role} would start on {engine} ({a.model or 'CLI default'}/{effort}{request}) in {cwd}"
               f"{', MCP ' + mcp_text(mcp) if mcp and mcp != MCP_DEFAULT else ''}; nothing was started or written")
         return 0
@@ -1102,6 +1128,9 @@ def cmd_spawn(a) -> int:
                 hc.warn(engines.WORKTREE_SANDBOX_NOTE)
         if policy:
             meta["sandbox_policy"] = policy
+    if engine == "agy":
+        meta.update(process_token=str(uuid.uuid4()), resolved_model=a.model,
+                    allow_unguarded_agy=a.allow_unguarded_agy)
     if wt:
         meta["worktree"] = wt
     if wt:
@@ -1116,6 +1145,8 @@ def cmd_spawn(a) -> int:
     save_meta(stage, a.role, meta)
     try:
         with AgentLock(stage, a.role):
+            if engine == "agy" and wt:
+                lock_warning = agy_worker.check_hook(agy_worker.binary(cwd), cwd, a.allow_unguarded_agy)
             pid = launch(meta, prompt, resume=False)
             save_meta(stage, a.role, meta)
     except hc.Failure as e:
@@ -1140,6 +1171,7 @@ def cmd_spawn(a) -> int:
                                + (f", worktree {wt['path']} ({wt['branch']}){slot_text(wt)}" if wt else "")
                                + (f", MCP {mcp_text(mcp)}" if mcp and mcp != MCP_DEFAULT else "")
                                + (f", reason: {reason}" if reason else "")
+                               + (f", {lock_warning}" if lock_warning else "")
                                + (f", {pace_note}" if pace_note else ""))
     print(f"started {a.role}: pid {pid}, session {meta['session_id']}\nlog {d / 'log.jsonl'}\n{line}")
     return 0
@@ -1166,7 +1198,7 @@ def read_log(path: Path) -> dict:
             for ev in events:
                 n += 1
                 t = ev.get("type")
-                if ev.get("_engine") == "codex":
+                if ev.get("_engine") in ("codex", "agy"):
                     if t == "system" and ev.get("subtype") == "turn_start":
                         turns.add(n)
                         run_turns.add(n)
@@ -1181,7 +1213,11 @@ def read_log(path: Path) -> dict:
                                 last_block = block["text"]
                         continue
                     if t == "result":
-                        ev["result"] = last_text
+                        if ev.get("_engine") == "codex":
+                            ev["result"] = last_text
+                        elif isinstance(ev.get("result"), str) and ev["result"].strip():
+                            last_block = ev["result"]
+                            last_text = last_block.strip().splitlines()[-1].strip()
                 if t == "system" and ev.get("subtype") == "init":
                     started_after_result = True
                     run_turns = set()
@@ -1228,6 +1264,7 @@ def pending_unread(meta: dict) -> list:
     pending = []
     for u in unread:
         handled = False
+        agy_reads = set()
         for raw in data[u.get("log_offset", 0):].splitlines():
             try:
                 ev = json.loads(raw)
@@ -1241,6 +1278,13 @@ def pending_unread(meta: dict) -> list:
                 item = ev.get("item") or {}
                 handled = (item.get("type") == "command_execution" and "inbox.md" in item.get("command", "")
                            and item.get("exit_code") == 0)
+            elif ev.get("event") == "step_update":
+                step = ev.get("step_update") or {}
+                tool = step.get("tool_info") or {}
+                if "inbox.md" in json.dumps(tool.get("parameters"), ensure_ascii=False):
+                    agy_reads.add(step.get("step_index"))
+                handled = (step.get("step_type") == "tool" and step.get("state") == "DONE"
+                           and step.get("step_index") in agy_reads)
             if handled:
                 break
         if not handled:
@@ -1494,6 +1538,7 @@ def _send_locked(stage: str, a, msg: str) -> int:
         return 0  # the exit wrapper's replay: stopped, already resumed by a send, or nothing left unread
     if a.role not in hc.roles_load(stage)["roles"] or meta.get("stopping"):
         raise hc.Failure(f"agent {a.role} was stopped (role retired); start a new one with agent spawn")
+    lock_warning = ""
     live = alive(meta)  # one reading: the checks and the branch below must agree on it
     if not live:
         telemetry(capture_end, meta, observed=True)
@@ -1503,6 +1548,9 @@ def _send_locked(stage: str, a, msg: str) -> int:
             legacy_effort(meta)  # likewise a rule that refuses the effort it would get
             if isinstance(meta.get("mcp"), list):  # likewise an MCP config file deleted or broken since the spawn
                 mcp_files(meta["mcp"], f"agent {a.role}'s MCP config")
+        elif meta.get("engine") == "agy":
+            lock_warning = agy_worker.check_hook(agy_worker.binary(meta["cwd"]), meta["cwd"],
+                                                  meta.get("allow_unguarded_agy", False))
         if not a.resume_anyway:
             limit, ctx = spawn_policy.resume_max_ctx(meta["cwd"]), read_log(Path(meta["dir"]) / "log.jsonl")["ctx"]
             if limit and ctx > limit:  # refused before the message is queued
@@ -1551,7 +1599,8 @@ def _send_locked(stage: str, a, msg: str) -> int:
             print(warning, file=sys.stderr)
             journal(stage, "cli", warning)
     line = journal(stage, "cli", f"@{meta['tag']} (session resumed, pid {pid}"
-                                 + (f", unread replayed: {len(unread)}" if unread else "") + f") {msg}".rstrip())
+                                 + (f", unread replayed: {len(unread)}" if unread else "")
+                                 + (f", {lock_warning}" if lock_warning else "") + f") {msg}".rstrip())
     print(f"no process was running — session {meta['session_id']} resumed: pid {pid}\n{line}")
     return 0
 
@@ -1884,10 +1933,13 @@ def main(argv: list) -> int:
     s.add_argument("--engine", choices=engines.ENGINES, help="default: AGENT_HUB_ENGINE, detected Codex host, else claude; "
                    "another engine needs --reason")
     s.add_argument("--sandbox", choices=engines.SANDBOXES, help="Codex sandbox; approval prompts remain disabled")
+    s.add_argument("--allow-unguarded-agy", action="store_true",
+                   help="allow agy when the board_locks hook cannot be verified; requires --reason")
     s.add_argument("--sandbox-policy", help="Codex rollout sandbox JSON; preserve supported roots/network/temp restrictions")
     s.add_argument("--model", help="Codex: luna | terra | sol | astra (latest listed catalog model) or a model ID. "
                    "Claude: opus | sonnet | haiku | fable (passed to the CLI, which resolves them to its "
-                   "latest models; $AGENT_HUB_MODEL_MAP pins them to ids instead) or a full id claude-…")
+                   "latest models; $AGENT_HUB_MODEL_MAP pins them to ids instead) or a full id claude-…. "
+                   "agy: neon | carbon | hydrogen plus --effort, or a full id from agy models")
     s.add_argument("--effort", choices=tuple(dict.fromkeys(EFFORTS + engines.CODEX_EFFORTS)), help="default: $AGENT_HUB_EFFORT_DEFAULTS for the model, else $AGENT_HUB_DEFAULT_EFFORT, else high")
     s.add_argument("--permission-mode", help=f"default: $AGENT_HUB_PERMISSION_MODE or {DEFAULT_PERMISSION_MODE}")
     s.add_argument("--brief", required=True)

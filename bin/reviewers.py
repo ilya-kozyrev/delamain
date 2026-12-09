@@ -149,7 +149,7 @@ class Loaded:
 
 
 class Author:
-    """Who wrote the change: engine (claude | codex) and, when known, the model; `source` says where it was read."""
+    """Who wrote the change: engine (claude | codex | agy) and, when known, the model; `source` says where it was read."""
 
     def __init__(self, engine: str, model: Optional[str], source: str, task_id=None):
         self.engine, self.model, self.source = engine, model, source
@@ -166,7 +166,7 @@ class Author:
 
 
 def parse_author(spec: str, stage: Optional[str] = None) -> Author:
-    """`--author` as an Author: `claude` / `codex`, `engine/model`, or a role of the stage (its agent's meta.json
+    """`--author` as an Author: `claude` / `codex` / `agy`, `engine/model`, or a role of the stage (its agent's meta.json
     gives the engine — absent means Claude, as everywhere — and the model it ran with). UsageError when it is none
     of them: a wrong author must not quietly become the host."""
     spec = (spec or "").strip()
@@ -180,7 +180,7 @@ def parse_author(spec: str, stage: Optional[str] = None) -> Author:
     if spec in engines.ENGINES:
         return Author(spec, None, "--author")
     if not stage:
-        raise hc.UsageError(f"--author {show(spec)}: not an engine (claude, codex, claude/MODEL) and there is no stage "
+        raise hc.UsageError(f"--author {show(spec)}: not an engine (claude, codex, agy, engine/MODEL) and there is no stage "
                             "to look a role up in — pass --stage or set HUB_STAGE")
     if not NAME_RE.fullmatch(spec):
         raise hc.UsageError(f"--author {show(spec)}: neither an engine[/model] nor a role name")
@@ -253,8 +253,8 @@ def _validate(item, seen: set, cwd=None) -> dict:
                 raise ValueError(f"`{field}` is for kind agent")
     else:
         engine = item.get("engine") or engines.selected(cwd=cwd)
-        if engine not in engines.ENGINES:
-            raise ValueError("`engine` must be claude or codex")
+        if engine not in engines.COORDINATOR_ENGINES:
+            raise ValueError("`engine` must be claude or codex for an agent reviewer")
         if "skill" in item:
             raise ValueError("`skill` is for kind skill")
         if "model" in item:
@@ -412,6 +412,8 @@ def judge(entry: Entry, change_class: Optional[str], loaded: Loaded, author: Opt
     """Whether the entry can review a change of this class now. The cheap tests come first; the `check` command
     runs only for an entry that passed them. An entry that serves second opinions only is judged just when `second`
     (a plain walk passes over it without running its check)."""
+    if author and author.engine == "agy" and entry.kind == "skill" and entry.skill in ("agy-review", "delamain:agy-review"):
+        return Verdict(entry, False, "Google reviewer shares the agy author's vendor")
     if entry.second and not second:
         return Verdict(entry, False, "serves second opinions only (hub reviewer --second)")
     if entry.until and hc.now().date() > dt.date.fromisoformat(entry.until):

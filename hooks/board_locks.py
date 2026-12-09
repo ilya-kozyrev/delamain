@@ -285,8 +285,18 @@ def decide(event: dict, board, rules: dict | None = None) -> str | None:
 
 
 def main() -> int:
+    agy = sys.argv[1:] == ["agy"]
     try:
         event = json.load(sys.stdin)
+        if agy:
+            call = event.get("toolCall") or {}
+            command = (call.get("args") or {}).get("CommandLine")
+            if call.get("name") == "run_command" and not isinstance(command, str):
+                print(json.dumps({"decision": "deny", "reason": "board_locks: missing agy shell command"}))
+                return 0
+            event = {"tool_name": "Bash" if call.get("name") == "run_command" else None,
+                     "tool_input": {"command": command}, "cwd": event.get("cwd"),
+                     "session_id": event.get("conversationId")}
         sys.path.insert(0, plugin_bin())
         import hubcore  # noqa: E402
 
@@ -297,6 +307,11 @@ def main() -> int:
     except Exception as e:  # fail-open: never break the user's sessions
         print(f"board_locks: fail-open ({type(e).__name__}: {e})" + "".join(" " + w for w in WARNINGS),
               file=sys.stderr)
+        return 0
+    if agy:
+        if WARNINGS:
+            print("board_locks: " + " ".join(WARNINGS), file=sys.stderr)
+        print(json.dumps({"decision": "deny", "reason": reason} if reason else {"decision": "allow"}))
         return 0
     out: dict = {}
     if WARNINGS:

@@ -31,12 +31,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+import agy_cli
 import engines
 import hubcore as hc
 import model_catalog
 
 ENGINES = ("claude", "codex")
-ENGINE_NAME = {"claude": "Claude", "codex": "Codex"}
+ENGINE_NAME = {"claude": "Claude", "codex": "Codex", "agy": "Gemini"}
 LENGTH = {"5h": 5 * 3600, "7d": 7 * 86400}
 STALE_S = 3 * 3600            # a sample older than this does not describe the window now
 RECENT_S = 6 * 3600           # the burn rate is measured over the samples of this span
@@ -285,6 +286,31 @@ def read_all(now: Optional[float] = None, cache: Optional[Path] = None, homes: O
     if cache:
         cache.save()
     return out
+
+
+def gemini_advice(binary: str) -> str:
+    """The live Gemini quota for the requested launch. The worker trial has no cross-engine equivalences yet."""
+    now = time.time()
+    windows = agy_cli.gemini_windows(binary)
+    if not windows:
+        return "Gemini quota (shared): weekly and 5h remaining unknown"
+    lines = []
+    for window in ("7d", "5h"):
+        if window not in windows:
+            lines.append(f"Gemini {window}: remaining unknown")
+            continue
+        remaining, reset = windows[window]
+        try:
+            resets_at = hc.dt.datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp() if reset else None
+        except (AttributeError, ValueError, OverflowError):
+            resets_at = None
+        sample = Sample(100 - remaining, now, resets_at, LENGTH[window])
+        if resets_at is not None and resets_at > now:
+            reading = f"{describe(assess('agy', window, [sample], now))}; {remaining:.2f}% remaining"
+        else:
+            reading = f"Gemini {window}: {remaining:.2f}% remaining; reset time unavailable"
+        lines.append(reading)
+    return "\n  ".join(lines)
 
 
 # ---------------------------------------------------------------- the pace model

@@ -1,0 +1,17 @@
+{
+  "delamain-board-locks": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "^run_command$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HUB_BIN/run-python\" \"$HUB_BIN/../hooks/board_locks.py\" agy",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

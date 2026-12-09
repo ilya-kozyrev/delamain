@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import agy_worker
 import hubcore as hc
 import model_catalog
 
@@ -26,7 +27,8 @@ def codex_desktop():
             and bool(os.environ.get("CODEX_APP_TOOLS_PIPE_PATH")))
 
 
-ENGINES = ("claude", "codex")
+COORDINATOR_ENGINES = ("claude", "codex")
+ENGINES = (*COORDINATOR_ENGINES, "agy")
 CODEX_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
 
@@ -289,6 +291,8 @@ def normalize_event(ev):
     """Return zero or more common events; Codex usage is explicitly cumulative."""
     if not isinstance(ev, dict):
         return []
+    if "event" in ev and "type" not in ev:
+        return agy_worker.normalize(ev)
     kind = ev.get("type", "")
     if kind == "thread.started":
         return [{"type": "system", "subtype": "init", "session_id": ev.get("thread_id"), "_engine": "codex"}]

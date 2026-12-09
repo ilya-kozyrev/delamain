@@ -215,7 +215,7 @@ reviewer chooses the reviewer for a change: it walks the list AGENT_HUB_REVIEWER
 available now — for the change class --for, if given — and exactly how to start it (bin/reviewers.py, docs/reviewers.md).
 --all judges and lists every entry, with why not for the ones passed over; --json prints the same as JSON.
 --author ROLE|ENGINE[/MODEL] names who wrote the change (a role of the stage — read from the agent's meta.json — or
-claude|codex[/model]); the reviewer is chosen by it, not by the host's engine, and every `check` gets it as
+claude|codex|agy[/model]); the reviewer is chosen by it, not by the host's engine, and every `check` gets it as
 AGENT_HUB_REVIEW_AUTHOR_ENGINE / AGENT_HUB_REVIEW_AUTHOR_MODEL. Without it the host's engine is assumed, and a line says so.
 --second asks for an optional second opinion: it picks the primary reviewer exactly as the plain walk does, then prints the
 first other available entry (an entry with `"second": true` serves second opinions only and is skipped by a plain walk);
@@ -2758,7 +2758,7 @@ def main(argv: list) -> int:
     sc.add_argument("--permission-mode", help="the successor's mode (default: AGENT_HUB_SUCCESSOR_PERMISSION_MODE, "
                                               "else default)")
     sc.add_argument("--cwd", help="the successor's working directory (default: here)")
-    sc.add_argument("--engine", choices=engines.ENGINES, help="successor engine (default: current host)")
+    sc.add_argument("--engine", choices=engines.COORDINATOR_ENGINES, help="successor engine (default: current host)")
     sc.add_argument("--surface", choices=("auto", "desktop", "cli"), default="auto",
                     help="Codex launch surface: app -> native request; app CLI requires home owner opt-in; console/worker -> CLI")
     sc.add_argument("--desktop-worktree", action="store_true", help="native worktree only when explicitly requested by the owner")
@@ -2816,7 +2816,7 @@ def main(argv: list) -> int:
     r.add_argument("--for", dest="for_class", metavar="CLASS", help="the change's class (docs, code, risky, …)")
     r.add_argument("--author", metavar="ROLE|ENGINE[/MODEL]",
                    help="who wrote the change: a role of the stage (its engine and model are read from the agent's "
-                        "meta.json) or claude|codex[/model]; the reviewer is chosen by it, not by the host's engine. "
+                        "meta.json) or claude|codex|agy[/model]; the reviewer is chosen by it, not by the host's engine. "
                         "Checks see AGENT_HUB_REVIEW_AUTHOR_ENGINE / _MODEL")
     r.add_argument("--all", action="store_true", help="judge and list every entry, not only up to the first available")
     r.add_argument("--second", action="store_true",
