@@ -1734,7 +1734,7 @@ def _cmd_takeover(a) -> int:
     if handoff and lessons_enabled() and (problem := lessons_problem(handoff.read_text(encoding="utf-8"))):
         warns.append(f"the handoff {handoff.name}: {problem}. If its author still runs, ask it to fill § 7 before it "
                      "ends: the lessons of its shift are lost with its context")
-    if engines.selected() != "codex":
+    if engines.selected(coordinator=True) != "codex":
         idle = hc.idle_compaction_warning(Path.cwd())
         if idle:
             warns.append(idle)
@@ -1766,7 +1766,7 @@ def _cmd_takeover(a) -> int:
             argv += ["--value", r["value"]]
 
         def do(argv=argv):
-            res = run_tool(argv, {"CLAUDE_CODE_SESSION_ID": cli, "CODEX_THREAD_ID": cli if engines.selected() == "codex" else ""})
+            res = run_tool(argv, {"CLAUDE_CODE_SESSION_ID": cli, "CODEX_THREAD_ID": cli if engines.selected(coordinator=True) == "codex" else ""})
             if res.returncode != 0:
                 raise hc.Failure(f"lock take {argv[2]}: {res.stderr.strip() or res.stdout.strip()}")
 
@@ -1822,13 +1822,13 @@ def _cmd_takeover(a) -> int:
         if not a.dry_run:
             with hc.roles_lock(stage):
                 data = hc.roles_load(stage)
-                data["roles"]["hub"]["engine"] = engines.selected()
-                host = session_host(stage, session, cli, kind, engines.selected())
+                data["roles"]["hub"]["engine"] = engines.selected(coordinator=True)
+                host = session_host(stage, session, cli, kind, engines.selected(coordinator=True))
                 if data["roles"]["hub"].get("host") == "codex-app" and host != "codex-app":
                     data["roles"]["hub"].pop("cwd", None)
                 if host:
                     data["roles"]["hub"]["host"] = host  # the watchdog's way of waking it (bin/watchdog)
-                elif engines.selected() == "codex":
+                elif engines.selected(coordinator=True) == "codex":
                     data["roles"]["hub"].pop("host", None)
                 if host == "codex-app":
                     data["roles"]["hub"]["cwd"] = os.getcwd()
@@ -2284,7 +2284,7 @@ def cmd_grilling(a) -> int:
 def cmd_reviewer(a) -> int:
     helper_lines = hc.review_helper_lines()
     author = reviewers.parse_author(a.author, a.stage) if a.author else None
-    host = engines.selected()
+    host = engines.selected(coordinator=True)
     if not author:  # never silent: the host's engine is a guess about who wrote the change
         hc.warn(f"author unknown: assuming the host engine ({host}) wrote the change; pass --author <role | engine[/model]> "
                 "so the reviewer is chosen by who really wrote it")

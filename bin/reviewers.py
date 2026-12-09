@@ -69,10 +69,6 @@ def show(value, limit: int = SHOWN) -> str:
     return repr(text[:limit]) + ("…" if len(text) > limit else "")
 
 
-def agent_reviewer_engine(cwd):
-    return "codex" if engines.selected(cwd=cwd) == "codex" else "claude"
-
-
 class Entry:
     """One valid reviewer entry. model/effort are filled in for kind agent (settings supply the defaults)."""
 
@@ -85,7 +81,7 @@ class Entry:
         self.launch_model = None
         self.resolved_model = None
         self.effort = raw.get("effort")
-        self.engine = raw.get("engine") or agent_reviewer_engine(cwd)
+        self.engine = raw.get("engine") or engines.selected(cwd=cwd, coordinator=True)
         self.explicit_engine = "engine" in raw or (self.kind == "agent" and engines.selected(cwd=cwd) != self.engine)
         self.check = raw.get("check")
         self.until = raw.get("until")
@@ -256,7 +252,7 @@ def _validate(item, seen: set, cwd=None) -> dict:
             if field in item:
                 raise ValueError(f"`{field}` is for kind agent")
     else:
-        engine = item.get("engine") or agent_reviewer_engine(cwd)
+        engine = item.get("engine") or engines.selected(cwd=cwd, coordinator=True)
         if engine not in engines.COORDINATOR_ENGINES:
             raise ValueError("`engine` must be claude or codex for an agent reviewer")
         if "skill" in item:
@@ -327,7 +323,7 @@ def load(cwd=None, author: Optional[Author] = None) -> Loaded:
             problems.append(f"{SETTING}: no valid entry; using the built-in default (one `agent` reviewer)")
     if not entries:
         raw_default = {"name": "agent", "kind": "agent"}
-        prefer_codex = author.engine == "claude" if author else engines.selected(cwd=cwd) == "codex"
+        prefer_codex = author.engine == "claude" if author else engines.selected(cwd=cwd, coordinator=True) == "codex"
         if prefer_codex:
             try:
                 engines.codex_bin(cwd)

@@ -85,7 +85,18 @@ python3 - "$B" "$T" "$D" <<'PY'
 import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from engines import normalize_event
+from unittest.mock import patch
+from engines import normalize_event, selected
+from hubcore import UsageError
+with patch.dict("os.environ", {"AGENT_HUB_ENGINE": "agy", "CODEX_THREAD_ID": "coordinator"}):
+    assert selected() == "agy"
+    assert selected(coordinator=True) == "codex"
+    try:
+        selected("agy", coordinator=True)
+    except UsageError:
+        pass
+    else:
+        raise AssertionError("agy accepted as a coordinator")
 from task_outcomes import usage
 fixture = Path(sys.argv[2]) / "fixtures" / "agy-worker-1.5.27.jsonl"
 events = [event for row in fixture.read_text().splitlines() for event in normalize_event(json.loads(row))]
