@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -66,7 +67,8 @@ print(json.dumps(events[0]), flush=True)
 if os.environ.get("FAKE_AGY_STOP"):
     time.sleep(120)
 if not resuming and os.environ.get("FAKE_AGY_CHECK_LOCK"):
-    command = registered[0]["actions"][0]["command"]
+    action = registered[0]["actions"][0]
+    command = action["command"]
     for name, field, cmd, expected in (("run_command", "CommandLine", "touch denied.txt", "deny"),
                                         ("run_command", "CommandLine", "touch allowed.txt", "allow"),
                                         ("send_command_input", "Input", "touch denied.txt\n", "deny"),
@@ -75,6 +77,11 @@ if not resuming and os.environ.get("FAKE_AGY_CHECK_LOCK"):
         event = {"conversationId": sid, "cwd": os.getcwd(), "toolCall": {"name": name, "args": {field: cmd}}}
         decision = json.loads(subprocess.check_output(command, input=json.dumps(event), text=True, shell=True))
         assert decision["decision"] == expected, decision
+    assert re.fullmatch(action["matcher"], "manage_task")
+    event = {"conversationId": sid, "cwd": os.getcwd(),
+             "toolCall": {"name": "manage_task", "args": {"Action": "send_input", "Input": "touch denied.txt\n"}}}
+    decision = json.loads(subprocess.check_output(command, input=json.dumps(event), text=True, shell=True))
+    assert decision["decision"] == "deny", decision
     subprocess.run([os.environ["HUB_BIN"] + "/jlog", "@hub DONE mock agy wrote a status line"], check=True,
                    stdout=subprocess.DEVNULL)
 for row in events[1:]:

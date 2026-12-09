@@ -19,7 +19,7 @@ MIN_VERSION = (1, 5, 27)
 HOOK_FILE = Path(".agents/hooks.json")
 SHIPPED_HOOK = hc.BIN.parent / "hooks" / "agy-workspace" / HOOK_FILE
 HOOK_NAME = "delamain-board-locks"
-HOOK_MATCHER = "^(run_command|send_command_input)$"
+HOOK_MATCHER = "^(run_command|send_command_input|manage_task)$"
 HOOK_COMMAND = (
     'if [ -n "${HUB_BIN:-}" ] && [ -r "$HUB_BIN/../hooks/agy-guard.sh" ]; then '
     r'''/bin/sh "$HUB_BIN/../hooks/agy-guard.sh"; else printf '%s\n' '''
@@ -131,24 +131,37 @@ def hook_registered(hooks, source):
                for hook in hooks)
 
 
-def hook_controls(cwd, env):
-    """Run the exact registered command. Use a private state dir for the deliberate test denial."""
+def hook_controls(cwd, env) -> str | None:
+    """Return the failing control's diagnostic. Use a private state dir for the deliberate test denial."""
     with tempfile.TemporaryDirectory(prefix="agy-hook-control-") as state:
         probe_env = dict(env, AGENT_HUB_STATE_DIR=state)
         for args, decision in (({"CommandLine": "true"}, "allow"), ({}, "deny")):
             event = {"hookEventName": "PreToolUse", "cwd": str(cwd), "conversationId": "delamain-preflight",
                      "toolCall": {"name": "run_command", "args": args}}
+            failure = f"agy PreToolUse hook failed its {decision} control"
             try:
                 reply = subprocess.run(["/bin/sh", "-c", HOOK_COMMAND], input=json.dumps(event), text=True,
-                                       capture_output=True, timeout=12, cwd=cwd, env=probe_env)
-                if reply.returncode != 0:
-                    return False
+                                       capture_output=True, errors="replace", timeout=12, cwd=cwd, env=probe_env)
+            except subprocess.TimeoutExpired:
+                return f"{failure}: timed out after 12 s"
+            except OSError as exc:
+                return f"{failure}: could not run the hook ({exc})"
+            try:
                 answer = json.loads(reply.stdout)
-                if not isinstance(answer, dict) or answer.get("decision") != decision:
-                    return False
-            except (OSError, ValueError, subprocess.SubprocessError):
-                return False
-    return True
+            except ValueError:
+                answer = None
+            got = answer.get("decision") if isinstance(answer, dict) else None
+            if reply.returncode == 0 and got == decision:
+                continue
+            details = [f"exit {reply.returncode}"] if reply.returncode else []
+            details.append(f"returned {got}" if got in ("allow", "deny") else "no valid decision")
+            reason = answer.get("reason") if isinstance(answer, dict) else None
+            if isinstance(reason, str) and reason.strip():
+                details.append(hc.one_line(reason)[:240])
+            if stderr := reply.stderr.strip().splitlines():
+                details.append(hc.one_line(stderr[-1])[:500])
+            return f"{failure}: " + " · ".join(details)
+    return None
 
 
 def check_hook(path, cwd, workspace, env, allow_unguarded=False):
@@ -162,8 +175,8 @@ def check_hook(path, cwd, workspace, env, allow_unguarded=False):
         hooks = reply.get("hooks") or []
         if not hook_registered(hooks, source):
             problem = "agy did not load the bundled board_locks and kill_guard PreToolUse hook"
-        elif not hook_controls(cwd, env):
-            problem = "agy PreToolUse hook failed its allow or deny control"
+        elif control_failure := hook_controls(cwd, env):
+            problem = control_failure
         elif not hook_matches_shipped(source):
             problem = "agy hook workspace differs from the shipped configuration"
         else:
@@ -242,7 +255,7 @@ def normalize(ev):
     tid = f"agy-{data.get('step_index')}"
     name = tool.get("name") or data.get("tool_name")
     params = tool.get("parameters") or {}
-    if name in ("run_command", "send_command_input"):
+    if name in ("run_command", "send_command_input") or (name == "manage_task" and params.get("Action") == "send_input"):
         command = params.get("CommandLine" if name == "run_command" else "Input")
         name, params = "Bash", {"command": command, "description": params.get("toolSummary")}
     if state == "ACTIVE":

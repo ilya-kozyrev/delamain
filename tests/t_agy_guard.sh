@@ -44,11 +44,29 @@ assert "board_locks" in decision(event("send_command_input", {"Input": "touch pr
 assert decision(event("send_command_input", {"Input": "touch protected.txt\n"}, owner="owner")) == {"decision": "allow"}
 assert decision(event("send_command_input", {}, owner="owner"))["decision"] == "deny"
 assert "kill guard" in decision(event(args={"CommandLine": "pkill -f fixture-only"}, owner="owner"))["reason"]
+for action in ("list", "status", "kill"):
+    assert decision(event("manage_task", {"Action": action})) == {"decision": "allow"}, action
+assert decision(event("manage_task", {"Action": "unknown"}))["decision"] == "deny"
+assert decision(event("manage_task", {"Action": "send_input"}))["decision"] == "deny"
+assert "board_locks" in decision(event("manage_task", {"Action": "send_input", "Input": "touch protected.txt\n"},
+                                      conversation="child", owner="other"))["reason"]
+assert "kill guard" in decision(event("manage_task", {"Action": "send_input", "Input": "pkill -f fixture-only\n"},
+                                     conversation="child", owner="other"))["reason"]
+for name, args in (("send_command_input", {}), ("manage_task", {"Action": "send_input"})):
+    for data in ("", " \t\r\n", "\x03", "\x04"):
+        assert decision(event(name, dict(args, Input=data))) == {"decision": "allow"}, (name, data)
+    for data in ("\x1c", "touch protected.txt\x03"):
+        assert decision(event(name, dict(args, Input=data)))["decision"] == "deny", (name, data)
+assert decision(event("send_command_input", {"Terminate": True})) == {"decision": "allow"}
+assert decision(event("send_command_input", {"Terminate": True, "Input": " \n"})) == {"decision": "allow"}
+assert decision(event("send_command_input", {"Terminate": True, "Input": "touch protected.txt"}))["decision"] == "deny"
 audit = [json.loads(line) for line in (Path.cwd() / ".state/guard-decisions.jsonl").read_text().splitlines()]
 assert any(r["session"] == "guest" and r["program"] == "touch" for r in audit), audit
 assert any(r["session"] == "owner" and r["program"] == "pkill" for r in audit), audit
+assert any(r["session"] == "other" and r["program"] == "pkill" for r in audit), audit
 assert "fixture-only" not in json.dumps(audit)
 print("PASS agy shell adapter, root identity, board lock, kill guard and audit fields")
+print("PASS task actions, blank terminal input and stopping an owned task")
 
 broken = Path.cwd() / "broken"
 (broken / "hooks").mkdir(parents=True)

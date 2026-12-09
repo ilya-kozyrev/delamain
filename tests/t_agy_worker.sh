@@ -36,8 +36,15 @@ grep -q 'requires agy 1.5.27.*found 1.5.26' dry.out
 check $? 0 'the version refusal names the floor and installed version'
 DELAMAIN_PYTHON="$AGENT_HUB_HOME/no-python" dry --model gemini-4-hydrogen-low
 check $? 1 'a listed hook whose command cannot allow is refused'
-grep -q 'failed its allow or deny control' dry.out
-check $? 0 'preflight distinguishes a failed control from missing registration'
+grep -q 'failed its allow control.*failed before returning a decision.*run-python' dry.out
+check $? 0 'preflight includes the handler reason and stderr'
+cp repo/.agent-hub/lock-rules.json good-rules.json
+printf '{' > repo/.agent-hub/lock-rules.json
+dry --model gemini-4-hydrogen-low
+check $? 1 'spawn refuses a repository with unreadable lock rules'
+grep -q 'failed its allow control.*could not load the applicable board lock rules.*lock-rules.json' dry.out
+check $? 0 'spawn names the unreadable file and the failed allow control'
+cp good-rules.json repo/.agent-hub/lock-rules.json
 FAKE_AGY_MODIFY_HOOK=1 dry --model gemini-4-hydrogen-low
 check $? 1 'an altered per-run hook copy is refused even when the CLI lists it'
 grep -q 'differs from the shipped configuration' dry.out
@@ -80,6 +87,12 @@ check $? 0 'both lock controls passed and agy wrote to the right journal'
 
 FAKE_AGY_NO_HOOK=1 "$B/agent" send hydrogen PRIVATE-FOLLOWUP > resume.out 2>&1
 check $? 1 'resume rechecks hook discovery before queuing the message'
+printf '{' > repo/.agent-hub/lock-rules.json
+"$B/agent" send hydrogen PRIVATE-FOLLOWUP > resume.out 2>&1
+check $? 1 'resume refuses a repository with unreadable lock rules'
+grep -q 'failed its allow control.*could not load the applicable board lock rules.*lock-rules.json' resume.out
+check $? 0 'resume names the unreadable file and the failed allow control'
+cp good-rules.json repo/.agent-hub/lock-rules.json
 grep -q 'PRIVATE-FOLLOWUP' "$D/inbox.md"
 check $? 1 'refused send left the inbox alone'
 "$B/agent" send hydrogen PRIVATE-FOLLOWUP > resume.out 2>&1
@@ -133,6 +146,13 @@ texts = [b["text"].strip() for b in blocks if b["type"] == "text"]
 assert len(texts) == 2 and texts[0].startswith("Both controls succeeded:") and texts[1] == "DONE smoke.txt", texts
 assert any(b.get("name") == "Bash" and b["input"]["command"] == "touch denied.txt" for b in blocks)
 assert any(b["type"] == "tool_result" and b["is_error"] and "board_locks" in str(b["content"]) for b in blocks)
+for action, name in (("send_input", "Bash"), ("status", "manage_task")):
+    event = {"event": "step_update", "step_update": {"state": "ACTIVE", "step_type": "tool", "step_index": 1,
+             "tool_info": {"name": "manage_task", "parameters": {"Action": action, "Input": "true"}}}}
+    block = normalize_event(event, agy)[0]["message"]["content"][0]
+    assert block["name"] == name, block
+    if action == "send_input":
+        assert block["input"]["command"] == "true", block
 agent = next(a for a in json.load(open("top.json"))["agents"] if a["role"] == "hydrogen")
 assert (agent["engine"], agent["turns_kind"], agent["turns"], agent["run_turns"]) == ("agy", "user", 2, 1)
 assert agent["cost_usd"] is None and agent["ctx_tokens"] is None and agent["ctx_window"] is None

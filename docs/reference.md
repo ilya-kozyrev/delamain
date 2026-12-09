@@ -165,9 +165,11 @@ user's rights, including access to the shared Git metadata of linked worktrees. 
 
 Delamain gives each run a read-only copy of its hooks workspace through `--add-dir`. Before spawn and resume,
 it compares the copy with the shipped configuration, checks registration through agy's `/hooks`, and runs the
-registered command on an allow and a deny control. The hook passes `run_command` and `send_command_input`
-to `board_locks.py` and `kill_guard.py`. A timeout, missing command text, or handler failure produces a denial.
-The lock check uses the root conversation ID when agy supplies it.
+registered command on an allow and a deny control. The hook passes `run_command`, `send_command_input`, and
+`manage_task` with `Action: send_input` to `board_locks.py` and `kill_guard.py`. Task listing, status and
+termination pass through, as do blank terminal input and standalone Ctrl+C or Ctrl+D. A timeout, missing
+command text, or handler failure produces a denial. The lock check uses the root conversation ID when agy
+supplies it.
 
 The guards inspect individual shell payloads. The Claude and Codex polling and scan guards do not run in agy.
 Other agy tools, including notebook execution, MCP, scheduled actions and workflows, do not go through this
@@ -177,7 +179,9 @@ Agy still runs with the local user's rights.
 
 If the hook cannot be verified, Delamain refuses the run. An explicit `--allow-unguarded-agy` with `--reason`
 on the original spawn permits launch or resume when verification fails. Delamain warns and journals that
-override. See [Antigravity CLI prerequisites](install.md#antigravity-cli-for-gemini-workers).
+override. A failed control reports its decision reason and the last stderr line when available. The override
+permits launch without confirmed registration, but an installed guard still enforces its denials. See
+[Antigravity CLI prerequisites](install.md#antigravity-cli-for-gemini-workers).
 
 The prompt goes on stdin as NDJSON. Delamain saves the conversation ID from agy's init event. `agent send` resumes
 that ID after exit, and `agent stop` terminates the worker's process group and retires the role. The brief and

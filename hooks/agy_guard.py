@@ -13,17 +13,31 @@ import sys
 import board_locks
 import kill_guard
 
-SHELL_INPUT = {"run_command": "CommandLine", "send_command_input": "Input"}
+TERMINAL_TOOLS = ("send_command_input", "manage_task")
 
 
 def decide(event):
     call = event.get("toolCall") or {}
-    field = SHELL_INPUT.get(call.get("name"))
-    command = (call.get("args") or {}).get(field) if field else None
+    name = call.get("name")
+    args = call.get("args") or {}
+    if name == "manage_task":
+        action = args.get("Action")
+        if action in ("list", "status", "kill"):
+            return None
+        if action != "send_input":
+            return "Delamain agy shell guard could not read the task action"
+    if name in TERMINAL_TOOLS:
+        command = args.get("Input")
+        if name == "send_command_input" and args.get("Terminate") is True and command is None:
+            return None
+        if isinstance(command, str) and command.strip(" \t\r\n") in ("", "\x03", "\x04"):
+            return None
+        if isinstance(command, str) and any(ord(c) < 32 and c not in "\t\n\r" for c in command):
+            return "Delamain agy shell guard does not accept terminal control characters"
+    else:
+        command = args.get("CommandLine") if name == "run_command" else None
     if not isinstance(command, str) or not command.strip():
         return "Delamain agy shell guard could not read the command text"
-    if call.get("name") == "send_command_input" and any(ord(c) < 32 and c not in "\t\n\r" for c in command):
-        return "Delamain agy shell guard does not accept terminal control characters"
     shell = {"cwd": event.get("cwd"), "tool_name": "Bash", "tool_input": {"command": command},
              "session_id": event.get("rootConversationId") or event.get("conversationId")}
     sys.path.insert(0, board_locks.plugin_bin())
