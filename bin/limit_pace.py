@@ -290,8 +290,8 @@ def read_all(now: Optional[float] = None, cache: Optional[Path] = None, homes: O
 
 def gemini_advice(binary: str) -> str:
     """The live Gemini quota for the requested launch. The worker trial has no cross-engine equivalences yet."""
-    now = time.time()
     windows = agy_cli.gemini_windows(binary)
+    now = time.time()
     if not windows:
         return "Gemini quota (shared): weekly and 5h remaining unknown"
     lines = []

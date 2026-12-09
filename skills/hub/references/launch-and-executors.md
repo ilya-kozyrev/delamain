@@ -164,6 +164,19 @@ Sol reviewer for Sol-authored work, bring that entry into line with the approved
   The hub fills "Owner decisions — do not reopen" from `ask search <topic words>`. When an executor's result disagrees
   with a recorded decision, the hub checks that section before asking the owner.
 
+## Gemini worker trial
+
+Launch Gemini for a trial brief through `agent spawn --engine agy --model <ID> --reason "<pilot reason>"`.
+Select the effort available in `agy models` and check the shared weekly and 5-hour quota with the spawn dry-run.
+The [agy executor reference](../../../docs/reference.md#gemini-executors-through-agy) gives model aliases,
+permissions and hook verification. Use a Claude or Codex reviewer for an agy author.
+
+| Model family | Suitable work |
+|---|---|
+| Gemini 4 Neon | Pending the worker trial of 09.12.2026 |
+| Gemini 4 Hydrogen | Pending the worker trial of 09.12.2026 |
+| Gemini 4 Carbon | Pending the worker trial of 09.12.2026 |
+
 ## Locks
 
 A lock is on a named resource. `main-merge` is built in: merges into, and pushes to, the protected branches are

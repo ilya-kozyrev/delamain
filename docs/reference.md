@@ -23,7 +23,7 @@ removed in the next release, once no session started before 1.0 remains; readers
 flowchart LR
     owner(["Owner"])
     hub["Hub session<br/>(Claude Code or Codex)"]
-    subgraph agents["Headless agents — Claude Code or Codex, detached"]
+    subgraph agents["Headless agents — Claude Code, Codex or Gemini through agy"]
         a1["builder"]
         a2["reviewer"]
         a3["migrator"]
@@ -58,7 +58,7 @@ flowchart LR
 
 | Tool | What it does |
 |---|---|
-| `agent spawn / status / send / stop / outcome` | Start a detached Claude Code or Codex agent from a brief; check it; message it (inbox while alive, resume after exit); stop it. |
+| `agent spawn / status / send / stop / outcome` | Start a detached Claude Code, Codex or Gemini agent from a brief; check it; message it (inbox while alive, resume after exit); stop it. |
 | `agent worktrees` | List every worktree of a repository — who made it, in use or not, dirty, on a remote, merged (squash merges through `gh`), age — and, with `--prune`, remove the finished ones. Read-only by default; never removes unpushed or uncommitted work. [Details](#agent-worktrees-the-ledger-of-a-repositorys-worktrees). |
 | `agent desktop-idle` | List the Claude Desktop sessions idle for `--idle-for` (default 12 h) that still hold their `claude` and MCP processes, with the memory each holds, and which are safe to archive (clean worktree, nothing unpushed, no open PR/MR). Read-only; `--ids` prints the ids to archive. |
 | `jlog` | Append `- HH:MM [tag] text` to today's stage journal. In another stage's journal the derived tag is stage-qualified (`[core-c-hub-30]`); the writer's `jwait --tag hub-30` on its own stage (core-c) also wakes on the answer `@core-c-hub-30`. |
@@ -145,10 +145,40 @@ in one checkout overwrite each other, so give each agent that writes code its ow
 ([below](#agent-worktrees-the-ledger-of-a-repositorys-worktrees)).
 A repository can prepare its worktrees, and every worktree has a slot: see *Preparing worktrees* below.
 
+### Gemini executors through agy
+
+```bash
+agent spawn --engine agy --role builder --cwd ~/code/webapp --worktree \
+  --model gemini-4-hydrogen-low --reason "Gemini worker trial" --brief ./brief-builder.md
+```
+
+With `--engine agy`, pass a full ID listed by `agy models` for Gemini 4 Neon, Hydrogen or Carbon.
+The aliases `neon`, `hydrogen` and `carbon` resolve to a catalog ID using `--effort`, the configured effort
+default or `high`. A full ID already selects the effort. A simultaneous `--effort` must match its suffix.
+Spawn and dry-run refuse an unlisted model or an unreadable catalog. A switch to agy from the configured or
+detected default engine requires `--reason`.
+
+Workers use Antigravity's `--dangerously-skip-permissions` with no terminal sandbox. The worker has the local
+user's rights, including access to the shared Git metadata of linked worktrees. Agy launches require
+`bypassPermissions` and refuse the Codex sandbox flags. Agy uses its own MCP configuration and accepts
+`--mcp inherit`; `--mcp none` and MCP config files are Claude-only. Gemini runs as an executor from a Claude Code or Codex hub.
+
+Delamain adds its bundled hooks workspace with `--add-dir` and checks agy's `/hooks` before launch and resume.
+The PreToolUse hook passes agy's `run_command` calls through the same board rules as Bash in Claude Code and
+Codex. This covers shell commands the configured rules recognise. If agy does not list the bundled hook as
+enabled, the run is refused, including in repositories with lock rules. An explicit `--allow-unguarded-agy`
+with `--reason` on the original spawn permits launch or resume when discovery fails. Delamain warns and
+journals that override. See [Antigravity CLI prerequisites](install.md#antigravity-cli-for-gemini-workers).
+
+The prompt goes on stdin as NDJSON. Delamain saves the conversation ID from agy's init event. `agent send` resumes
+that ID after exit, and `agent stop` terminates the worker's process group and retires the role. The brief and
+journal protocol are the same as for other workers. In `hub reviewer --author <role>`, the skill
+`delamain:agy-review` is unavailable for an agy author. Claude and Codex reviewers remain eligible.
+
 ### Preparing worktrees
 
 `agent spawn --worktree` works out two committed files of the repository (the names are Delta's, so a repository
-prepared for Delta works unchanged) and a slot, before the agent starts, for both engines. A repository without the
+prepared for Delta works unchanged) and a slot, before the agent starts, for all executor engines. A repository without the
 files behaves as before, except for the slot.
 
 - **`.agents/linked`** — git-ignored paths shared by all worktrees of the machine: one path relative to the repository
@@ -366,7 +396,10 @@ evidence. Missing all-model snapshots leave tokens incomplete. Turns sum result 
 Codex subtracts the prior session cumulative usage,
 counts `turn.started`, includes cached input once, and leaves cost null (`unavailable`). Tokens total is input
 including cache plus output; reasoning tokens are an output subset. Missing baselines, results, regressing counters
-or partial logs leave totals incomplete/null. Claude result turns and Codex turn starts are different units.
+or partial logs leave totals incomplete/null. Agy records the Gemini conversation's usage delta between results,
+counts user input turns, and leaves USD cost null. Its `input_tokens` excludes cached input, so `tokens_total`
+adds cached input once. Thinking tokens are part of output. Claude result turns, Codex turn starts and agy user inputs
+have distinct unit labels.
 Review counts come from identical `REVIEW_OUTCOME:` lines in the full report and final answer; absent or invalid
 lines give null diagnostics. Adjudication is optional: counts without it are reported, not adjudicated.
 Bind an existing task UUID in the current stage to an item when waiting for CI:
@@ -433,7 +466,7 @@ Task outcome measurement also writes `task-outcomes.csv`, `model-outcomes.csv`, 
 source line references and hashes, including on repeated measurement. Use a new output directory for a different
 window. `metrics.json` adds `outcome_schema_version` and `model_outcomes`; compatible completion baselines use
 unique root task IDs at a common cutoff. Historical task class, closure and quality can be unknown.
-Reported Claude dollars and native turn units stay separate from Codex cost and turns.
+Reported Claude dollars and native turn units stay separate from Codex and Gemini usage.
 
 For owner trial suggestions, pass `--incumbents FILE` on first measurement with one current assignment per
 stratum. The CSV headers are `repository_key,task_class,change_class,engine,model,effort`. Use execution model IDs
@@ -546,7 +579,7 @@ require an unambiguous namespace; equal numbers in different repositories remain
 
 Before a launch, Delamain advises which engine, model class and effort to use for **this launch**
 (`bin/limit_pace.py`). It compares fresh remaining weekly percentages; forecasts provide context, not a work
-schedule. Nothing is queried online; it reads what the logs already hold:
+schedule. Claude and Codex advice reads local logs:
 
 - **Codex**: the `token_count` rate-limit events of the rollouts under `$CODEX_HOME/sessions` written in the last
   12 hours (the account bucket, `limit_id` `codex`), each with its own timestamp.
@@ -554,6 +587,11 @@ schedule. Nothing is queried online; it reads what the logs already hold:
   `log.jsonl` in the hub home written in the last 12 hours; the event has no time, so the log's modification time is
   the sample's. Interactive sessions do not log it: with no headless agent running, Claude's week is unknown or stale. Among samples within 10 minutes of the newest, the window instance with the latest
   reset stands, at its highest utilisation (inside an instance it only grows, and a log's mtime is not its event's time).
+
+For `agent spawn --engine agy` (including `--dry-run`), Delamain reads the weekly and five-hour buckets of the
+shared Gemini Models group from `agy usage --json`. A fresh `agy-review` cache supplies remaining percentages
+when the structured response is unavailable. Reset times enable the same window-average forecast. Gemini's
+trial has no cross-engine equivalence or quota-based launch refusal.
 
 The display retains the elapsed share of each window, usage, recent burn over the last 6 hours of samples of the
 same window (when they span at least an hour), the window's average rate and projected exhaustion. A window is
@@ -929,11 +967,11 @@ Settings are environment variables; each can also be set in a `config.json` (bel
 | `AGENT_HUB_TZ` | local zone | IANA time zone of journal times and deadlines. Hub-wide. |
 | `AGENT_HUB_MODEL_MAP` | none | Opt-in pin of aliases to model ids (without it an alias follows the CLI, which resolves it to its latest model), e.g. `sonnet=claude-sonnet-…,opus=claude-opus-…` (in JSON also `{"sonnet": "…"}`). A model id may use letters, digits and `. _ : @ [ ] / -` only (a Bedrock id or an ARN is fine); a pair outside that is reported and left out. |
 | `AGENT_HUB_DEFAULT_EFFORT` | `high` | Effort for `agent spawn` without `--effort` and without an `AGENT_HUB_EFFORT_DEFAULTS` entry for the model, for every model including `haiku`. |
-| `AGENT_HUB_EFFORT_DEFAULTS` | none | JSON object `{"<model>": "<effort>", …}`: the effort of `agent spawn` without `--effort`, per model, for both engines (Codex by its own names and efforts). A key is a glob or a plain word matched anywhere in the model name; the alias given and the id it maps to are both tried, the first matching key wins. A repository may set it. It is also the yardstick of `--reason`: an effort ranked above it needs one. |
+| `AGENT_HUB_EFFORT_DEFAULTS` | none | JSON object `{"<model>": "<effort>", …}`: the effort of `agent spawn` without `--effort`, per model, for all executor engines (Codex and agy use their own effort names). A key is a glob or a plain word matched anywhere in the model name; the alias given and the id it maps to are both tried, the first matching key wins. A repository may set it. It is also the yardstick of `--reason`: an effort ranked above it needs one. |
 | `AGENT_HUB_REASON_MODELS` | none | Hub-wide. JSON list of models that require `--reason "…"`. A Codex family matches any version of that family, and a full GPT ID matches the resolved ID exactly. Globs and other plain words use the existing pattern matching. When Codex picks its own model (both `--model` and `AGENT_HUB_CODEX_DEFAULT_MODEL` are unset) and this list is set, `refuse` requires an explicit model even if a reason was given. `warn` prints that the model check was skipped. With no list, the CLI chooses as usual and the effort default is the general one. `hub succeed` passes its own reason. |
 | `AGENT_HUB_REASON_POLICY` | `warn` | Hub-wide. What an `agent spawn` above the default (an effort above the model's default, a model of `AGENT_HUB_REASON_MODELS`, or an `--engine` other than `AGENT_HUB_ENGINE`) gets when it has no `--reason`: `warn` (one stderr line, the agent starts), `refuse` (usage error, nothing starts), `off`. The reason goes into the journal's start line and the agent's `meta.json`. |
 | `AGENT_HUB_RESUME_MAX_CTX` | `250k` | Hub-wide. Tokens of context (`250000`, `250k`, `1m`; `0` = no limit) above which `agent send` refuses to resume a stopped agent: every turn of a resume re-reads the whole context, and a fresh agent from a handoff file costs less. The refusal says so and queues nothing; `agent send <role> --resume-anyway "…"` overrides it. The size is the last main-thread model call's input as `agent status` shows it (`ctx 300k`); a log without one (Codex's `exec --json` carries no per-call input) is not refused. |
-| `AGENT_HUB_ENGINE` | `claude` | The owner's executor engine (`claude` or `codex`); Codex SessionStart selects `codex` for that host. Hubs omit `agent spawn --engine` and pass it, with `--reason`, only to deviate from a configured value, i.e. one set in the hub home or the repository's `config.json` (a bare deviation gets a one-line warning under `AGENT_HUB_REASON_POLICY`; unset there, or set only in the environment, which `agent` fills with its own engine for every agent it starts, there is nothing to deviate from). `hub reviewer` start lines that print `--engine` carry their own `--reason`. Set in the hub home or a repository, it is also the engine decision limit-pace keeps: it proposes an `ask add` for permission to use the other engine for this launch, and the default runs the configured engine. The retired `AGENT_HUB_STAGE_ENGINES` (per stage) is still read, with a stderr note, for one more release. |
+| `AGENT_HUB_ENGINE` | `claude` | The owner's executor engine (`claude`, `codex` or `agy`); Codex SessionStart selects `codex` for that host. Hubs omit `agent spawn --engine` and pass it, with `--reason`, only to deviate from a configured value, i.e. one set in the hub home or the repository's `config.json` (a bare deviation gets a one-line warning under `AGENT_HUB_REASON_POLICY`; unset there, or set only in the environment, which `agent` fills with its own engine for every agent it starts, there is nothing to deviate from under that policy). An explicit switch to agy still requires a reason. `hub reviewer` start lines that print `--engine` carry their own `--reason`. Set in the hub home or a repository, it is also the engine decision limit-pace keeps: it proposes an `ask add` for permission to use the other engine for this launch, and the default runs the configured engine. The retired `AGENT_HUB_STAGE_ENGINES` (per stage) is still read, with a stderr note, for one more release. |
 | `CODEX_BIN` | `codex` on PATH | Codex executable for detached workers. |
 | `AGENT_HUB_CODEX_DEFAULT_MODEL` | `sol` for ordinary implementation | Set to a family or full ID for spawns that omit `--model`. Unset delegates model selection to the CLI. |
 | `AGENT_HUB_CODEX_MODEL_MAP` | none | Custom aliases can target a Codex family or full ID. Family names and full IDs of those families are reserved keys. The plugin warns and ignores mappings for those keys. Families resolve from the [Codex CLI catalog](codex.md#spawn-message-and-resume). |
@@ -948,7 +986,7 @@ Settings are environment variables; each can also be set in a `config.json` (bel
 | `AGENT_HUB_PREPARE_TIMEOUT` | `300` | Seconds the repository's `.agents/prepare` may run in a new worktree before it is killed and the spawn fails. |
 | `AGENT_HUB_REVIEWERS` | one `agent` entry | Ordered JSON list of reviewers, first available wins (`hub reviewer`); entries are agents or reviewer skills, with an optional `check` command, `until` date, change classes and `second` flag (an entry only for `hub reviewer --second`). A `check` is never run from a repository's config. [docs/reviewers.md](reviewers.md). |
 | `AGENT_HUB_REVIEW_MODEL`, `AGENT_HUB_REVIEW_EFFORT` | `opus`, `high` | Model and effort of an `agent` reviewer that names none. Pick a model other than your executors' (the reviewer is not the author). |
-| `AGENT_HUB_AGY_BIN` | `agy` on PATH | The Antigravity CLI that `agy-review` runs. Hub-wide: the environment or the hub home's `config.json`, never a repository's. |
+| `AGENT_HUB_AGY_BIN` | `agy` on PATH | The Antigravity CLI for `agy-review` and `agent spawn --engine agy`. Hub-wide: the environment or the hub home's `config.json`, never a repository's. |
 | `AGENT_HUB_AGY_REVIEW_MODEL` | `gemini-4-neon-high` | Model id of an `agy-review run` or `check` without `--model`; it must be one that `agy models` lists. Hub-wide. |
 | `AGENT_HUB_AGY_REVIEW_MIN_LEFT` | `20` | Percent of the weekly quota of the model's `/usage` group (Gemini, or Claude + GPT) below which `agy-review run` refuses (exit 3) and `agy-review check` fails; an unreadable quota never does. Hub-wide. |
 | `AGENT_HUB_PROVENANCE` | on | `off` (or `false`) starts agents without the git hooks shim, so their commits carry no `Delamain-*` trailers ([Commit provenance](#commit-provenance)). Project or home. |

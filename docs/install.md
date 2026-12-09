@@ -38,6 +38,14 @@ After Claude installation, follow the activation instruction in the install summ
 Codex permission mappings, detached defaults and restricted reviewer settings. Full access and hook trust
 are separate controls.
 
+### Antigravity CLI for Gemini workers
+
+Install [Antigravity CLI](https://antigravity.google/docs/cli/) and sign in once in an interactive `agy` session.
+Confirm that `agy models` lists the expected Gemini model. Delamain uses `agy` on `PATH`; set
+`AGENT_HUB_AGY_BIN` to select an executable explicitly. The worker stream and shell lock hook were verified
+on macOS with agy 1.5.27. Delamain loads its bundled hook workspace on each run. See
+[Gemini executors through agy](reference.md#gemini-executors-through-agy) for the launch and guard options.
+
 ### Selecting Python for terminal tools
 
 The optional `bin/run-python` launcher runs a tool with Python 3.10+ without changing your system Python:

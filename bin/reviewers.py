@@ -69,6 +69,10 @@ def show(value, limit: int = SHOWN) -> str:
     return repr(text[:limit]) + ("…" if len(text) > limit else "")
 
 
+def agent_reviewer_engine(cwd):
+    return "codex" if engines.selected(cwd=cwd) == "codex" else "claude"
+
+
 class Entry:
     """One valid reviewer entry. model/effort are filled in for kind agent (settings supply the defaults)."""
 
@@ -81,8 +85,8 @@ class Entry:
         self.launch_model = None
         self.resolved_model = None
         self.effort = raw.get("effort")
-        self.engine = raw.get("engine") or engines.selected(cwd=cwd)
-        self.explicit_engine = "engine" in raw
+        self.engine = raw.get("engine") or agent_reviewer_engine(cwd)
+        self.explicit_engine = "engine" in raw or (self.kind == "agent" and engines.selected(cwd=cwd) != self.engine)
         self.check = raw.get("check")
         self.until = raw.get("until")
         self.classes = raw.get("for")
@@ -252,7 +256,7 @@ def _validate(item, seen: set, cwd=None) -> dict:
             if field in item:
                 raise ValueError(f"`{field}` is for kind agent")
     else:
-        engine = item.get("engine") or engines.selected(cwd=cwd)
+        engine = item.get("engine") or agent_reviewer_engine(cwd)
         if engine not in engines.COORDINATOR_ENGINES:
             raise ValueError("`engine` must be claude or codex for an agent reviewer")
         if "skill" in item:

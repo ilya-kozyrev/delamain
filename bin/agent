@@ -807,6 +807,8 @@ def launch(meta: dict, prompt: str, resume: bool) -> int:
     env.update(AGENT_RUN_ID=run_id, AGENT_TASK_ID=meta.get("task_id", ""), AGENT_EXIT_CODE_FILE=str(exit_file))
     # The run's commits carry Delamain-Stage/-Role/-Run trailers: git hooks shim of bin/provenance.py.
     env.update(provenance.agent_env(meta["cwd"], run_id, env))
+    if engine == "agy":
+        env["AGENT_AGY_LOG"] = str(log)
     if engine == "claude":
         env[BG_WAIT_ENV] = bg_wait_ceiling(meta["cwd"])
         env.setdefault(hc.IDLE_COMPACT_ENV, hc.IDLE_COMPACT_NEVER)
@@ -868,8 +870,7 @@ def launch(meta: dict, prompt: str, resume: bool) -> int:
             raise ReportedResumeFailure(str(exc)) from None
         raise
     meta["session_id"] = init["session_id"]
-    # Codex currently reports only the thread ID at init. Carry the model
-    # passed to the CLI alongside it for consumers of the run identity.
+    # Some CLI init events report only the session ID. Keep the model passed to the CLI as a fallback.
     if engine != "claude" and not init.get("model"):
         init["model"] = meta.get("model")
     model = init.get("model")
@@ -971,7 +972,7 @@ def cmd_spawn(a) -> int:
     default_effort = spawn_policy.default_effort(model_names, allowed_efforts, cwd)
     effort = a.effort or default_effort
     if engine == "agy":
-        a.model, effort = agy_worker.resolve_model(given, a.effort if given not in agy_worker.FAMILIES else effort)
+        a.model, effort = agy_worker.resolve_model(given, a.effort, default_effort)
         model_names = list(dict.fromkeys([given, a.model, *model_names]))
     if effort not in allowed_efforts:
         raise hc.UsageError(f"effort {effort!r} ({engine}): one of {allowed_efforts}")
@@ -992,7 +993,7 @@ def cmd_spawn(a) -> int:
     if denied:
         raise hc.UsageError(denied)
     if engine != "claude" and a.mcp and a.mcp != "inherit":
-        # `codex exec -c` cannot switch off the servers of Codex plugins; AGENT_HUB_SPAWN_MCP is for Claude agents
+        # Codex and agy use their own MCP configuration.
         raise hc.UsageError("--mcp is only supported by the Claude engine")
     mcp = mcp_choice(a.mcp, cwd) if engine == "claude" else None  # before pace_advice, which may journal
     agy_path, lock_warning = None, ""

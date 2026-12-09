@@ -1750,7 +1750,8 @@ def card_rows(a: dict, width: int) -> list:
     if a.get("engine") in ("codex", "agy"):
         usage = a.get("usage_tokens") or {}
         engine_name = "Gemini" if a["engine"] == "agy" else "Codex"
-        rows += wrap_rows(f"{engine_name}: user turns · input usage {'≈' if a.get('usage_scope') == 'partial' else ''}{fmt_k(usage.get('input_tokens'))} across model calls"
+        input_label = "uncached input" if a["engine"] == "agy" else "input usage"
+        rows += wrap_rows(f"{engine_name}: user turns · {input_label} {'≈' if a.get('usage_scope') == 'partial' else ''}{fmt_k(usage.get('input_tokens'))} across model calls"
                           + (" · ctx is the last model input" if a.get("ctx_source") else " · context size unavailable"),
                           width, "dim", " ", "   ", 3)
     if a["title"]:

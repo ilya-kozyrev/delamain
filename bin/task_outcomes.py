@@ -301,17 +301,64 @@ def claude_usage(events, before, session_id, result, intact):
     return [result[k] for k in CLAUDE_COUNTERS]
 
 
+AGY_COUNTERS = {
+    "input_tokens": "input_tokens", "output_tokens": "output_tokens",
+    "cache_read_tokens": "cache_read_tokens", "reasoning_output_tokens": "thinking_tokens",
+}
+
+
+def agy_usage(events, before, result, intact):
+    """Antigravity reports conversation counters across resumes. Each worker invocation sends one user turn."""
+    turns = sum(e.get("event") == "step_update" and (e.get("step_update") or {}).get("step_type") == "user_input"
+                and (e.get("step_update") or {}).get("state") == "DONE" for e in events)
+    result["turns"] = turns if intact and turns else None
+    current = [e["result"] for e in events if e.get("event") == "result" and isinstance(e.get("result"), dict)]
+    result["raw"] = [e.get("usage") for e in current]
+    required = ("input_tokens", "output_tokens", "cache_read_tokens")
+    if not intact or len(current) != 1 or not turns:
+        return [None for _ in required]
+    last = current[0]
+    sid = last.get("conversation_id")
+    init = next((e.get("conversation_id") for e in events if e.get("event") == "init"), None)
+    if not sid or sid != init:
+        return [None for _ in required]
+    previous = next((e for e in reversed(before) if e.get("event") in ("init", "result")), None)
+    if previous is None:
+        baseline = {key: 0 for key in AGY_COUNTERS.values()}
+        prior_turns = 0
+    else:
+        snapshot = previous.get("result")
+        if not isinstance(snapshot, dict) or snapshot.get("conversation_id") != sid:
+            return [None for _ in required]
+        baseline = snapshot.get("usage") or {}
+        prior_turns = count(snapshot.get("num_turns"))
+    total_turns = count(last.get("num_turns"))
+    if prior_turns is None or total_turns != prior_turns + turns:
+        return [None for _ in required]
+    totals = last.get("usage")
+    if not isinstance(baseline, dict) or not isinstance(totals, dict):
+        return [None for _ in required]
+    for field, key in AGY_COUNTERS.items():
+        first, end = count(baseline.get(key)), count(totals.get(key))
+        if first is not None and end is not None and end >= first:
+            result[field] = end - first
+    return [result[field] for field in required]
+
+
 def usage(file, offset, engine, session_id=None, end=None):
     events, intact = log_events(file, offset, end=end)
     before, prior_intact = log_events(file, end=offset)
-    result = dict(usage_basis=CLAUDE_USAGE_BASIS if engine == "claude" else "codex_session_cumulative_delta",
-                  usage_scope="run", complete=False, raw=[], input_tokens=None, output_tokens=None,
-                  cache_read_tokens=None, cache_creation_tokens=None, reasoning_output_tokens=None,
-                  tokens_total=None, turns=None, turn_unit="claude_result_turns" if engine == "claude" else "codex_turn_started",
+    basis = {"claude": CLAUDE_USAGE_BASIS, "codex": "codex_session_cumulative_delta", "agy": "agy_conversation_cumulative_delta"}
+    turn_unit = {"claude": "claude_result_turns", "codex": "codex_turn_started", "agy": "agy_user_input"}
+    result = dict(usage_basis=basis[engine], usage_scope="run", complete=False, raw=[],
+                  input_tokens=None, output_tokens=None, cache_read_tokens=None, cache_creation_tokens=None,
+                  reasoning_output_tokens=None, tokens_total=None, turns=None, turn_unit=turn_unit[engine],
                   cost_usd=None, cost_basis="reported_claude_usd_delta" if engine == "claude" else "unavailable",
                   diagnostics=[])
     if engine == "claude":
         fields = claude_usage(events, before, session_id, result, intact and prior_intact)
+    elif engine == "agy":
+        fields = agy_usage(events, before, result, intact and prior_intact)
     else:
         results = [e for e in events if e.get("type") == "turn.completed"]
         result["raw"] = [e.get("usage") for e in results]

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 
 import agy_cli
 import hubcore as hc
@@ -25,12 +24,13 @@ def model_names(given):
     return [given, match[1]]
 
 
-def resolve_model(given, effort):
+def resolve_model(given, effort, default_effort):
     match = MODEL.fullmatch(given)
     if match:
         if effort and effort != match[2]:
             raise hc.UsageError(f"--effort {effort} disagrees with agy model {given} ({match[2]})")
         return given, match[2]
+    effort = effort or default_effort
     return f"gemini-4-{given}-{effort}", effort
 
 
@@ -50,21 +50,21 @@ def check_model(path, model):
 
 
 def tool_args():
-    return ["--dangerously-skip-permissions", "--add-dir", str(HOOK_WORKSPACE)]
+    return ["--dangerously-skip-permissions", "--settings", '{"enableTerminalSandbox":false}',
+            "--add-dir", str(HOOK_WORKSPACE)]
 
 
 def check_hook(path, cwd, allow_unguarded=False):
     """Confirm this CLI and workspace discovered the bundled PreToolUse hook before launching a model."""
     reply = agy_cli.json_command(path, [*tool_args(), "-p", "/hooks", "--output-format", "json"], cwd,
                                  env=hc.child_env())
-    command = reply.get("command") or {}
-    hooks = (command.get("data") or {}).get("hooks") or []
+    hooks = reply.get("hooks") or []
     source = (HOOK_WORKSPACE / ".agents" / "hooks.json").resolve()
     for hook in hooks:
-        if (hook.get("name") != HOOK_NAME or hook.get("enabled") is not True
-                or Path(hook.get("source") or ".").resolve() != source):
+        if (not isinstance(hook, dict) or hook.get("name") != HOOK_NAME or hook.get("enabled") is not True
+                or hook.get("source") not in (str(source), str(HOOK_WORKSPACE / ".agents" / "hooks.json"))):
             continue
-        if any(action.get("event") == "PreToolUse" and action.get("matcher") == "^run_command$"
+        if any(isinstance(action, dict) and action.get("event") == "PreToolUse" and action.get("matcher") == "^run_command$"
                and action.get("type") == "command" and action.get("command") == HOOK_COMMAND
                for action in (hook.get("actions") or [])):
             return ""

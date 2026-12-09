@@ -304,7 +304,12 @@ def main() -> int:
         import board  # noqa: E402
 
         reason = decide(event, board)
-    except Exception as e:  # fail-open: never break the user's sessions
+    except Exception as e:
+        if agy:
+            print(json.dumps({"decision": "deny", "reason": "board_locks could not evaluate this agy shell call"}))
+            print(f"board_locks: {type(e).__name__}: {e}", file=sys.stderr)
+            return 0
+        # The existing Claude and Codex hooks fail open.
         print(f"board_locks: fail-open ({type(e).__name__}: {e})" + "".join(" " + w for w in WARNINGS),
               file=sys.stderr)
         return 0

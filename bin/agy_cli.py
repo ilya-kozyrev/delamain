@@ -140,8 +140,10 @@ def json_command(binary, args, cwd, env=None):
             if code == 0:
                 out.seek(0)
                 data = json.load(out)
-                if isinstance(data, dict):
-                    return data
+                if isinstance(data, dict) and isinstance(data.get("command"), dict):
+                    payload = data["command"].get("data")
+                    if isinstance(payload, dict):
+                        return payload
         except (OSError, ValueError):
             pass
     return {}
@@ -150,10 +152,13 @@ def json_command(binary, args, cwd, env=None):
 def gemini_windows(binary):
     """Live Gemini bucket readings (remaining percent and reset time). Fall back to the review tool's cache."""
     reply = json_command(binary, ["usage", "--json"], Path.home())
-    groups = (reply.get("command") or {}).get("data") or {}
     windows = {}
-    for group in groups.get("groups", []):
-        for bucket in group.get("buckets", []):
+    for group in reply.get("groups") or []:
+        if not isinstance(group, dict):
+            continue
+        for bucket in group.get("buckets") or []:
+            if not isinstance(bucket, dict):
+                continue
             window = {"gemini-weekly": "7d", "gemini-5h": "5h"}.get(bucket.get("id"))
             fraction = pct(bucket.get("remaining_fraction"))
             if window and fraction is not None and 0 <= fraction <= 1:
