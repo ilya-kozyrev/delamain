@@ -120,6 +120,9 @@ from task_outcomes import usage
 with patch.dict("os.environ", {"AGENT_HUB_ENGINE": "agy", "CLAUDE_CODE_SESSION_ID": "claude-hub",
                                "AGENT_AGY_LOG": "unused"}):
     assert session_id() == "claude-hub"
+with patch.dict("os.environ", {"AGENT_HUB_ENGINE": "codex", "CLAUDE_CODE_SESSION_ID": "inherited-claude",
+                               "AGENT_SESSION_ID": "detached-codex"}):
+    assert session_id() == "detached-codex"
 fixture = Path(sys.argv[2]) / "fixtures" / "agy-worker-1.5.27.jsonl"
 agy = Normalizer()
 events = [event for row in fixture.read_text().splitlines() for event in normalize_event(json.loads(row), agy)]
