@@ -243,8 +243,8 @@ def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error
             return {"ok": True, "how": how, "detail": "dry run; no message queued"}
         claimed = receipts.cli_claim(wd, tick, sid, quota_turn=quota["turn_id"] if quota else None)
         if quota:
-            state = tick.state["stages"].get(stage, {}).get("hub") or {}
-            episode = state.get("episode")
+            hub_state = tick.state["stages"].get(stage, {}).get("hub") or {}
+            episode = hub_state.get("episode")
             if episode and episode.get("quota_at") == quota["turn_id"]:
                 episode["quota_dispatched"] = True
                 wd.save_state(tick.state)
