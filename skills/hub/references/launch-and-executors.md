@@ -174,16 +174,17 @@ and scan guards run only in Claude and Codex. Use a Claude or Codex reviewer for
 
 **When to pick Gemini:** a bounded task whose hard part is diagnosis (finding why something fails across several
 files), when the Gemini quota has room: `--engine agy --model neon` or `--model hydrogen`, with `--effort high` as
-trialled. Plan for a review and a round of fixes before the PR.
+trialled. Plan for a review and a round of fixes before the PR. In the trial below Hydrogen came first and Neon third,
+with Codex Sol between them at about half the cost, so quota is a reason to pick Gemini and price is not.
 
-| Model | Score, of 100 | Causes diagnosed, of 25 | Acceptance scenarios, of 6 | Cost, minutes | Gemini quota used: week, 5-hour window |
+| Model | Score, of 100 | Causes diagnosed, of 21 | Acceptance scenarios, of 6 | Cost, minutes | Gemini quota used: week, 5-hour window |
 |---|---|---|---|---|---|
-| Gemini 4 Hydrogen High | 70 | 19 | 6 | $4.52, 26 | 3.2 %, 13 % |
-| Gemini 4 Neon High | 64 | 15 | 6 | $5.69, 18 | 5.0 %, 17 % |
-| Codex Sol 6.2 High | 62 | 14 | 6 | $2.49, 24 | — |
-| Claude Opus 5.5 High | 53 | 12 | 5 | $4.75, 28 | — |
-| Claude Sonnet 5.5 High | 46 | 8 | 5 | $1.64, 20 | — |
-| Codex Terra 6.1 High | 36 | 10 | 3 | not priced, 4 (partial result) | — |
+| Gemini 4 Hydrogen High | 68.6 | 15 | 6 | $4.52, 26 | 3.2 %, 13 % |
+| Codex Sol 6.2 High | 66.7 | 14 | 6 | $2.49, 24 | — |
+| Gemini 4 Neon High | 64.8 | 13 | 6 | $5.69, 18 | 5.0 %, 17 % |
+| Claude Opus 5.5 High | 54.3 | 11 | 5 | $4.75, 28 | — |
+| Claude Sonnet 5.5 High | 46.7 | 7 | 5 | $1.64, 20 | — |
+| Codex Terra 6.1 High | 39.0 | 10 | 3 | not priced, 4 (partial result) | — |
 
 - **The evidence is one task** (a diagnosis and fix in this repository, one run per model, December 2026), scored by
   three judges: Astra, Fable and Carbon, the last on the top three only. It does not rank the models on other work.
