@@ -154,15 +154,18 @@ exec "$TEST_CLAUDE" "$@"
 SH
 chmod +x "$FB2/claude-retry"
 : > "$R/claude.log"
-CLAUDE_BIN="$FB2/claude-retry" TEST_LIST_RETRIED="$R/list-retried" TEST_CLAUDE="$CLAUDE_BIN" \
+CLAUDE_BIN="$FB2/claude-retry" TEST_LIST_RETRIED="$R/list-retried" TEST_CLAUDE="$T/fake_claude_wd.py" \
   AGENT_HUB_WATCHDOG_NOW="2026-12-09T15:59:00Z" "$B/watchdog" run --stage sretry > "$R/retry.out"
-test -f "$R/list-retried" && grep -q "woke hub-7" "$R/retry.out"
-check $? 0 "transient failed Claude listing is retried before waking the same job"
+if ! test -f "$R/list-retried" || ! grep -q "woke hub-7" "$R/retry.out"; then
+  cat "$R/retry.out"
+  check 1 0 "transient failed Claude listing is retried before waking the same job"
+fi
 check "$(FX claude-calls "$R/claude.log" | grep -c "^resume $RETRY_SID ")" 1 "Claude listing retry kept session identity"
 
 # A real refusal with no deadline holds even when an addressed line waits.
 printf '%s\n' '{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","timestamp":"2026-12-09T13:33:00Z"}' \
   > "$CLAUDE_CONFIG_DIR/projects/p/$RETRY_SID.jsonl"
+FX jline sretry 30 "[exec-1] DONE waiting while reset is unknown"
 : > "$R/claude.log"
 AGENT_HUB_WATCHDOG_NOW="2026-12-09T16:19:00Z" "$B/watchdog" run --stage sretry > "$R/unknown.out"
 grep -q 'reset unknown' "$R/unknown.out"

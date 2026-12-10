@@ -246,7 +246,7 @@ def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error
             hub_state = tick.state["stages"].get(stage, {}).get("hub") or {}
             episode = hub_state.get("episode")
             if episode and episode.get("quota_at") == quota["turn_id"]:
-                episode["quota_dispatched"] = True
+                episode.update(quota_dispatched=True, result="pending")
                 wd.save_state(tick.state)
         proc = subprocess.run(argv, cwd=rec.get("cwd") or None, env=hc.child_env(),
                               capture_output=True, text=True, errors="replace", timeout=20)

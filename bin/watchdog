@@ -1003,7 +1003,7 @@ def wake_claude(tick: Tick, stage: str, rec: dict, o: dict, text: str) -> dict:
             episode = hs["episode"]
             if episode.get("quota_dispatched"):
                 return {"ok": False, "how": how, "detail": "quota recovery already dispatched"}
-            episode["quota_dispatched"] = True
+            episode.update(quota_dispatched=True, result="pending")
             save_state(tick.state)
         res = run([cli.path, "--bg", "--resume", o["sid"], text], 90, cwd)
     out = autopilot.clean((res.stdout or "") + "\n" + (res.stderr or ""))
@@ -1144,7 +1144,7 @@ def rule_hub(tick: Tick, stage: str, st: dict, rec: dict) -> None:
         key = (o.get("codex_error") or {}).get("turn_id") or iso(raw_dead[0])
         if ep and ep.get("quota_at") != key:
             ep = None
-        if ep and (ep.get("quota_dispatched") or (ep.get("result") == "notified" and o["transport"] == "notify")):
+        if ep and ep.get("result") == "notified" and o["transport"] == "notify":
             return
     if ep is None:
         ep = hs["episode"] = {"start": iso(now), "attempts": 0, "acted_at": None, "next_try_at": None,
@@ -1160,6 +1160,8 @@ def rule_hub(tick: Tick, stage: str, st: dict, rec: dict) -> None:
         if first:  # once per episode: every later failure is in the log and the journal only
             ep["fail_notified"] = True
             tick.notify(stage, "R3", notify_message(stage, "wake-failed"))
+    if ep.get("quota_dispatched"):
+        return
     nxt = parse_ts(ep.get("next_try_at"))
     if nxt and now < nxt:
         return
@@ -2375,9 +2377,10 @@ def render_shim() -> str:
         except hc.Failure:
             if raw_claude_bin:
                 env["CLAUDE_BIN"] = raw_claude_bin
-    codex = shutil.which(hc.setting("CODEX_BIN") or "codex")
-    if codex:
-        env["CODEX_BIN"] = codex
+    for key, name in (("CODEX_BIN", "codex"), ("AGENT_HUB_AGY_BIN", "agy")):
+        binary = shutil.which(hc.setting(key) or name)
+        if binary:
+            env[key] = os.path.abspath(binary)
     lines = ["#!/bin/sh", "# delamain watchdog: written by `watchdog install`; run it again after a plugin update",
              f"# bin: {hc.BIN}"] + [f"export {k}={shlex.quote(v)}" for k, v in env.items()]
     if "CLAUDE_CONFIG_DIR" not in env:  # nor inherited from launchd or cron (`launchctl setenv`)
