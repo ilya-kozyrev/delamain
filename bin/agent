@@ -743,7 +743,11 @@ def capture_end(meta, code=None, observed=False, reason=None):
         if not any(ev.get("type") == "system" and ev.get("subtype") == "init" for ev in normalized):
             reason = reason or "init_failure"
         status = reported_status(meta["stage"], meta, run, final)
-        limit = not meta.get("stopping") and isinstance(run.get("limit_exit"), dict)
+        limit = not meta.get("stopping") and (
+            isinstance(run.get("limit_exit"), dict) or any(
+                quota_reset.is_limit_text(text) for text in _limit_candidates(result)
+            )
+        )
         clean = (observed or code == 0) and result.get("subtype") == "success" and not result.get("is_error")
         if limit:
             status = None
@@ -1627,6 +1631,14 @@ def recovery_guard(stage, meta, expected, now):
     pending = autopilot.load_state(stage).get("pending")
     if pending and not pending.get("taken_over"):
         raise hc.Failure("hub takeover is pending")
+    if expected.get("quota"):
+        run = meta["runs"][-1]
+        reset = quota_reset.parse_iso((run.get("limit_exit") or {}).get("reset_at"))
+        now_utc = now.astimezone(hc.dt.timezone.utc)
+        if reset is None or not reset + quota_reset.LIMIT_SLACK <= now_utc <= reset + quota_reset.LIMIT_SLACK + quota_reset.RECOVERY_WINDOW:
+            raise hc.Failure("quota recovery is outside the verified reset window")
+        if run.get("quota_attempt"):
+            raise hc.Failure("quota recovery already attempted")
     if expected.get("hub") is not None and roles.get("hub") != expected["hub"]:
         raise hc.Failure("hub registry changed")
     if not hc.session_matches(roles.get(meta["role"]), meta["session_id"]):
@@ -1675,11 +1687,6 @@ def _send_locked(stage: str, a, msg: str) -> int:
             if replay:
                 return 0
             raise hc.Failure(f"agent {a.role}: usage limit {reason}; unread messages stay queued")
-    if expected and expected.get("quota"):
-        now = now.astimezone(hc.dt.timezone.utc)
-        reset = quota_reset.parse_iso((run.get("limit_exit") or {}).get("reset_at"))
-        if reset is None or now > reset + quota_reset.LIMIT_SLACK + quota_reset.RECOVERY_WINDOW or run.get("quota_attempt"):
-            raise hc.Failure("quota recovery expired or already attempted")
     lock_warning = ""
     if not live:
         telemetry(capture_end, meta, observed=True)
