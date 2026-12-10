@@ -478,4 +478,6 @@ for name in ("cl", "cx", "agy"):
         assert calls[-1]["prompt"].count("queued before refusal") == 1, calls[-1]
 PYCODE
 check $? 0 "all engines resume the original session, including the unread inbox message"
+python3 "$T/watchdog_quota_edges.py" "$B"
+check $? 0 "quota evidence, ambiguity and final executor and Codex dispatch guards"
 exit $fail

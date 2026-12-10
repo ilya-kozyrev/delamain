@@ -1255,6 +1255,7 @@ def read_log(path: Path, offset: int = 0) -> dict:
                         run_turns = set()
                         last_error = last_api_error = None
                     if t == "assistant":
+                        last_error = None
                         for block in (ev.get("message") or {}).get("content") or []:
                             if block.get("type") == "text" and block.get("text", "").strip():
                                 last_text = [ln for ln in block["text"].splitlines() if ln.strip()][-1].strip()
@@ -1422,7 +1423,7 @@ def observe_death(stage: str, meta: dict, mtime) -> "str | object | None":
             lim = record_limit(fresh, info) if run.get("quota_recovery") else None
             telemetry(capture_end, fresh, observed=True)
             if lim and claim_exit(stage, fresh):
-                return hc.journal_append(stage, fresh["tag"], limit_line(fresh, lim))
+                return hc.journal_append(stage, fresh["tag"], limit_line(fresh, lim, info))
 
             if info["result"] and not info["running_after_result"]:
                 return None
@@ -1611,9 +1612,9 @@ def task_is_closed(meta):
     events, torn = outcomes.read(file)
     current = run_identity(meta)["run"]
     current_index = next((i for i, ev in enumerate(events) if ev["type"] == "run_started" and ev["run_id"] == current), 0)
-    return torn or any(ev["type"] == "task_closed" and ev["source"] == "hub"
-                       and ev["run_id"] in {None, *(start["run_id"] for start in events[current_index:] if start["type"] == "run_started")}
-                       for ev in events[current_index:])
+    relevant = events[current_index:]
+    run_ids = {current, None} | {ev["run_id"] for ev in relevant if ev["type"] == "run_started"}
+    return torn or any(ev["type"] == "task_closed" and ev["run_id"] in run_ids for ev in relevant)
 
 
 def recovery_guard(stage, meta, expected, now):
@@ -1665,6 +1666,9 @@ def _send_locked(stage: str, a, msg: str) -> int:
             blocked, live_reset = quota_reset.agy_hold(agy_windows(meta), now, after_reset=True)
             if blocked:
                 reason = f"quota still closed (reset {live_reset.isoformat() if live_reset else 'unknown'})"
+                if live_reset is not None and run.get("limit_exit") is lim and live_reset > reset:
+                    lim["reset_at"] = live_reset.isoformat()
+                    save_meta(stage, a.role, meta)
         if not reason:
             reason = quota_reset.newer_agent_hold(meta.get("engine", "claude"), quota_reset.parse_iso(lim.get("at")), now)
         if reason:
@@ -1897,7 +1901,7 @@ def hand_over_unread(stage: str, role: str) -> None:
     meta = load_meta(stage, role)
     run = (meta.get("runs") or [{}])[-1]
     if (run.get("limit_exit") or meta.get("stopping") or role not in hc.roles_load(stage)["roles"]
-            or not run_started(meta) or not pending_unread(meta)):
+            or not run_started(meta)):
         return
     env = {k: v for k, v in os.environ.items() if k not in ("AGENT_ROLE", "AGENT_SESSION_ID", "AGENT_AGY_LOG", "AGENT_LOG_OFFSET", "AGENT_RUN_ID", "AGENT_TASK_ID", "AGENT_EXIT_CODE_FILE")}
     env.update({"HUB_TAG": "inbox", REPLAY_ENV: "1", "AGENT_HUB_REPLAY_RUN": run.get("id", "")})  # the resume line is the plugin's, not the agent's own
@@ -2054,10 +2058,11 @@ def record_limit(meta, info, code=None):
     return lim
 
 
-def limit_line(meta, lim):
+def limit_line(meta, lim, info, code=None):
     reset = quota_reset.parse_iso(lim.get("reset_at"))
     deadline = (f"resets {reset.astimezone(hc.TZ):%Y-%m-%d %H:%M %Z}" if reset else "reset unknown")
-    return f"EXIT {meta['role']}: LIMIT, {deadline}; work paused — agent status {meta['role']}"
+    source = "process gone" if code is None else f"code {code}"
+    return f"EXIT {meta['role']}: LIMIT, {deadline}; {source}, turns {turns_text(info)} — agent status {meta['role']}"
 
 
 def note_exit(a) -> int:
@@ -2083,6 +2088,8 @@ def note_exit(a) -> int:
             return 0
     except OSError:
         pass  # an unwritable state dir must not cost the EXIT line
+    if runs and runs[-1].get("log_offset"):
+        info["turns"] = read_log(Path(meta["dir"]) / "log.jsonl")["turns"]
     last = quote_line(info.get("last_block") or info["last_text"])
     if clean:
         # the outcome (a VERDICT or a status word) may stand in the last answer while the journal has none of its own
@@ -2091,7 +2098,7 @@ def note_exit(a) -> int:
         word = explicit if explicit in ("BLOCKED", "QUESTION") else "REVIEWED" if is_review_role(meta) else "ENDED"
         why = "finished, outcome in its last answer" if OUTCOME_RE.search(last) else "finished, no status word in the journal"
     elif lim:
-        print(hc.journal_append(stage, meta["tag"], limit_line(meta, lim)))
+        print(hc.journal_append(stage, meta["tag"], limit_line(meta, lim, info, a.code)))
         return 0
     else:
         word, why = "EXIT", (f"{r.get('subtype')}, error" if r.get("is_error") else
