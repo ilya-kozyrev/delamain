@@ -936,6 +936,37 @@ def claude_wake_guard(stage, rec, observed):
     return ""
 
 
+def run_claude_wake(tick, stage, rec, observed, argv, cwd, timeout, quota_episode=None):
+    """Fence the dispatch, then release the registry locks before CLI hooks can run."""
+    try:
+        with autopilot.state_lock(stage), hc.roles_lock(stage):
+            if why := claude_wake_guard(stage, rec, observed):
+                return subprocess.CompletedProcess(argv, 125, "", why)
+            if quota_episode is not None:
+                if quota_episode.get("quota_dispatched"):
+                    return subprocess.CompletedProcess(argv, 125, "", "quota recovery already dispatched")
+                quota_episode.update(quota_dispatched=True, result="pending")
+                save_state(tick.state)
+            try:
+                proc = subprocess.Popen(argv, cwd=cwd, env=autopilot.child_env(), stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            except OSError:
+                if quota_episode is not None:
+                    quota_episode.pop("quota_dispatched")
+                    save_state(tick.state)
+                raise
+        with proc:
+            try:
+                out, err = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                return subprocess.CompletedProcess(argv, 124, "", f"{argv[0]} did not finish in {timeout} s")
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+    except OSError as exc:
+        return subprocess.CompletedProcess(argv, 127, "", str(exc))
+
+
 def wake_claude(tick: Tick, stage: str, rec: dict, o: dict, text: str) -> dict:
     """`claude stop` when the session is listed (idle), wait until its process has exited, then
     `claude --bg --resume <same id> "<text>"` with no other flag: a background session keeps its own saved options (model, effort, permission mode, remote control), and flags
@@ -975,10 +1006,7 @@ def wake_claude(tick: Tick, stage: str, rec: dict, o: dict, text: str) -> dict:
             # a stop's release is told by the process: a row without a pid cannot be told, so it is not stopped at all
             return {"ok": False, "how": how, "detail": "the hub's row has no pid, so a stop's release cannot be told: not stopping"}
         ident = {"pid": pid, "start": proc_start(pid), "session": o["sid"], "at": iso(tick.now)}  # before the stop
-        with autopilot.state_lock(stage), hc.roles_lock(stage):
-            if why := claude_wake_guard(stage, rec, o):
-                return {"ok": False, "how": how, "detail": why}
-            stop = run([cli.path, "stop", row.get("id") or sid8], 30, cwd)
+        stop = run_claude_wake(tick, stage, rec, o, [cli.path, "stop", row.get("id") or sid8], cwd, 30)
         if stop.returncode != 0:
             return {"ok": False, "how": how, "detail": f"claude stop exit {stop.returncode}: {first_line(stop.stderr or stop.stdout)}"}
         hs["stopped"] = ident  # at once, before any re-list: kept until the process is seen gone, a later tick must not resume over it
@@ -995,17 +1023,9 @@ def wake_claude(tick: Tick, stage: str, rec: dict, o: dict, text: str) -> dict:
         if running_row(rows, o["sid"]) is not None:
             return {"ok": False, "how": how, "detail": "the hub is listed again (resumed meanwhile): the wake is cancelled"}
     before = {r.get("id") for r in rows}
-    with autopilot.state_lock(stage), hc.roles_lock(stage):
-        if why := claude_wake_guard(stage, rec, o):
-            return {"ok": False, "how": how, "detail": why}
-        hold = dead_hold(o["dead"])
-        if hold and hold[0] == "limit":
-            episode = hs["episode"]
-            if episode.get("quota_dispatched"):
-                return {"ok": False, "how": how, "detail": "quota recovery already dispatched"}
-            episode.update(quota_dispatched=True, result="pending")
-            save_state(tick.state)
-        res = run([cli.path, "--bg", "--resume", o["sid"], text], 90, cwd)
+    hold = dead_hold(o["dead"])
+    episode = hs["episode"] if hold and hold[0] == "limit" else None
+    res = run_claude_wake(tick, stage, rec, o, [cli.path, "--bg", "--resume", o["sid"], text], cwd, 90, episode)
     out = autopilot.clean((res.stdout or "") + "\n" + (res.stderr or ""))
     after = autopilot.list_agents(cli.path, cwd) or []
     copy = started_copy(out)  # the only session tied to this resume call: the one the CLI itself named
@@ -1097,7 +1117,14 @@ def rule_hub(tick: Tick, stage: str, st: dict, rec: dict) -> None:
         if not flag("AGENT_HUB_WATCHDOG_API_ERROR"):
             return
         if now.astimezone(dt.timezone.utc) > until + quota_reset.RECOVERY_WINDOW:
-            return  # do not automatically revive a stale quota episode
+            key = (o.get("codex_error") or {}).get("turn_id") or iso(raw_dead[0])
+            attempted = (ep or {}).get("quota_at") == key and (
+                ep.get("quota_dispatched") or ep.get("notified_at"))
+            if not attempted and hs.get("quota_expired") != key:
+                recovery_expired(tick, stage, tag)
+                if not tick.dry:
+                    hs["quota_expired"] = key
+            return
     if not (hold and hold[0] == "account"):
         hs.pop("blocked", None)  # seen without an account error: a later block is a new episode, whatever this tick does
     if (acted and o["last"] and o["last"] > acted and not quota
@@ -1356,6 +1383,12 @@ def recovery_argv(stage, meta, text, *, hub=None, quota=True):
             "--watchdog-run", json.dumps(expected), "--", meta["role"], text]
 
 
+def recovery_expired(tick, stage, role):
+    text = f"{role}: automatic usage-limit recovery window ended; continue the session manually"
+    tick.say(stage, "R4", text)
+    tick.journal(stage, text)
+
+
 def rule_agents(tick: Tick, stage: str, st: dict, hub_rec: dict | None) -> None:
     """Only recorded, fresh quota exits can schedule an executor resume."""
     if not flag("AGENT_HUB_WATCHDOG_API_ERROR"):
@@ -1382,9 +1415,15 @@ def rule_agents(tick: Tick, stage: str, st: dict, hub_rec: dict | None) -> None:
             reset = quota_reset.parse_iso(lim.get("reset_at"))
             at = parse_ts(lim.get("at"))
             hold = reset + LIMIT_SLACK if reset else None
-            if not at or at > now or (hold and now > hold + quota_reset.RECOVERY_WINDOW) or ag.task_is_closed(meta):
+            if not at or at > now or ag.task_is_closed(meta):
                 continue
         except (OSError, ValueError, hc.Failure):
+            continue
+        if hold and now > hold + quota_reset.RECOVERY_WINDOW:
+            if agents_state.get(role, {}).get("expired") != run_data["id"]:
+                recovery_expired(tick, stage, role)
+                if not tick.dry:
+                    agents_state[role] = {"expired": run_data["id"]}
             continue
         if hold is None or now < hold:
             reason = f"not resumed before {hold.astimezone(hc.TZ):%H:%M}" if hold else "reset unknown"

@@ -104,6 +104,15 @@ def executor_checks(wd):
     meta = {"stage": stage, "role": role, "dir": str(directory), "session_id": SID,
             "task_id": task, "runs": [{"id": run_id, "log_offset": file.stat().st_size}]}
     assert ag.limit_details(meta, ag.latest_run_log(meta)) is None  # failed init, previous run's log
+    # Agent send must not treat a historical wrapper's quoted assistant
+    # output as a current provider error. The exit-note path still reads
+    # the current CLI's own stderr while its boundary is known.
+    stderr = directory / "stderr.log"
+    stderr.write_text("EXIT worker: no result; last: RESOURCE_EXHAUSTED\n")
+    meta["runs"][-1]["stderr_offset"] = 0
+    assert ag.limit_details(meta, ag.latest_run_log(meta)) is None
+    stderr.write_text("RESOURCE_EXHAUSTED: quota reset after 2h\n")
+    assert ag.limit_details(meta, ag.latest_run_log(meta), code=1)["reset_at"]
     ag.save_meta(stage, role, meta)
     rec = {"session": SID}
     hc.roles_save(stage, {"roles": {role: rec}, "retired": []})
@@ -119,8 +128,14 @@ def executor_checks(wd):
         run = meta["runs"][-1]
         run["limit_exit"] = {"at": START.isoformat(), "reset_at": (NOW - dt.timedelta(hours=2)).isoformat()}
         ag.save_meta(stage, role, meta)
-        wd.rule_agents(tick, stage, {}, None)
-        assert not tick.actions
+        regular_tick = wd.Tick(False, True)
+        regular_tick.now = NOW
+        stage_state = {}
+        wd.rule_agents(regular_tick, stage, stage_state, None)
+        wd.rule_agents(regular_tick, stage, stage_state, None)
+        assert [line["text"] for line in regular_tick.actions] == [
+            "worker: automatic usage-limit recovery window ended; continue the session manually"
+        ], regular_tick.actions
         run["limit_exit"]["reset_at"] = FAILED.isoformat()
         ag.save_meta(stage, role, meta)
         wd.rule_agents(tick, stage, {}, None)
@@ -143,8 +158,15 @@ def executor_checks(wd):
             raise AssertionError("quiet stage accepted")
         (base / "do-not-wake.json").unlink()
 
-        # An explicit cancellation preserves the registration for inspection.
-        closure = outcomes.event(task, run_id, "task_closed", {
+        # An explicit cancellation of the task after the latest run starts
+        # also binds the task when it references an earlier run.
+        for rid in ("earlier", run_id):
+            started = outcomes.event(task, rid, "run_started", {
+                "session_id": SID, "kind": "resume", "engine": "claude",
+                "requested_model": "haiku", "effort": "high", "log_offset": 0, "resume_reason": None,
+            }, "agent")
+            outcomes.append(base, started)
+        closure = outcomes.event(task, "earlier", "task_closed", {
             "outcome": "cancelled", "review_applicability": "not_required", "ci_applicability": "not_required",
             "artifact_ids": [], "closed_at": NOW.isoformat(), "evidence_path": "fixture",
         }, "hub")

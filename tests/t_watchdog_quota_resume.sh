@@ -334,6 +334,10 @@ if not resume:
             time.sleep(0.05)
         if not os.path.exists(ready):
             sys.exit("fixture inbox message was not queued")
+    if failed_at := os.environ.get("TEST_UNKNOWN_RESET"):
+        print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                          "timestamp": failed_at, "result": "You've hit your 5-hour limit"}), flush=True)
+        sys.exit(1)
     if os.environ.get("TEST_STRUCTURED"):
         reset = dt.datetime.fromisoformat(os.environ["TEST_RESET"])
         print(json.dumps({"type": "rate_limit_event", "rate_limit_info": {
@@ -519,6 +523,35 @@ for name in ("cl", "cx", "agy"):
         assert calls[-1]["prompt"].count("queued before refusal") == 1, calls[-1]
 PYCODE
 check $? 0 "all engines resume the original session, including the unread inbox message"
+# Even an explicit operator send waits for the verifiable reset. Test
+# against an earlier refusal emitted by the fake provider, not edited metadata.
+MANUAL_CWD=$R/manual; mkdir -p "$MANUAL_CWD"
+echo "Continue the original work." > "$MANUAL_CWD/b.md"
+TEST_PAUSE="$R/queued-manual" TEST_UNKNOWN_RESET="$(utc_iso -20)Z" "$B/agent" spawn --stage smanual \
+  --role worker --cwd "$MANUAL_CWD" --engine claude --model sonnet --brief "$MANUAL_CWD/b.md" > "$R/manual-start.out" 2>&1
+check $? 0 "spawn worker whose provider did not name the reset"
+"$B/agent" send --stage smanual worker "queued while the worker was running" > "$R/manual-queue.out" && touch "$R/queued-manual"
+for i in $(seq 1 80); do
+  grep -q 'worker: LIMIT, reset unknown' "$(journal smanual)" 2>/dev/null && break
+  sleep 0.1
+done
+"$B/agent" send --stage smanual worker "unknown deadline" > "$R/manual-unknown.out" 2>&1
+check $? 1 "plain send refuses to guess an unknown reset"
+"$B/agent" send --stage smanual --quota-reset-at "$(utc_iso 10)Z" worker "too early" > "$R/manual-early.out" 2>&1
+check $? 1 "operator timestamp in the future does not allow an early launch"
+"$B/agent" send --stage smanual --quota-reset-at "$(utc_iso -40)Z" worker "reset before the refusal" > "$R/manual-old.out" 2>&1
+check $? 2 "operator timestamp older than the refusal is rejected"
+"$B/agent" send --stage smanual --quota-reset-at "$(utc_iso -10)Z" worker "confirmed provider reset" > "$R/manual-ok.out" 2>&1
+check $? 0 "verified elapsed reset allows an explicit send"
+python3 - "$MANUAL_CWD/cl_calls.jsonl" <<'PYCODE'
+import json, sys
+first, second = [json.loads(line) for line in open(sys.argv[1])]
+assert not first["resume"] and second["resume"] and first["sid"] == second["sid"]
+assert second["prompt"].count("queued while the worker was running") == 1
+assert "confirmed provider reset" in second["prompt"]
+PYCODE
+check $? 0 "manual confirmation resumes the same session and keeps its unread message"
+
 python3 "$T/watchdog_quota_edges.py" "$B"
 check $? 0 "quota evidence, ambiguity and final executor and Codex dispatch guards"
 exit $fail

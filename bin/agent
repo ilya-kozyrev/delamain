@@ -9,7 +9,7 @@ session instead of a hub sub-agent: it survives the hub's handoff, and any hub c
               [--worktree [BRANCH] [--base REF] [--no-prepare]] [--stage S] [--tag T] [--title "…"] [--reason "…"]
               [--permission-mode MODE] [--mcp inherit|none|FILE[,FILE]] [--ignore-hold]
   agent status [R] [--stage S] [--all]
-  agent send [--stage S] [--resume-anyway] R "msg"   (the options may stand anywhere before `--`; everything after the role
+  agent send [--stage S] [--resume-anyway] [--quota-reset-at ISO] R "msg"   (the options may stand anywhere before `--`; everything after the role
                                                       is the message, a word starting with `-` included)
   agent stop R [--stage S]
   agent worktrees [--repo PATH] [--json] [--fetch] [--no-gh] [--prune [--dry-run] [--delete-branches] [--no-fetch] [--idle-for DUR]]
@@ -815,7 +815,7 @@ def launch_process(meta: dict, prompt: str, resume: bool, agy_run=None, *, dispa
     stderr_log = d / "stderr.log"
     offset = log.stat().st_size if log.exists() else 0
     stderr_offset = stderr_log.stat().st_size if stderr_log.exists() else 0
-    note = 'marker=$1; python=$2; shift 2; "$@"; c=$?; printf "%s\n" "$c" > "$AGENT_EXIT_CODE_FILE.tmp"; mv "$AGENT_EXIT_CODE_FILE.tmp" "$AGENT_EXIT_CODE_FILE"; "$python" "$0" exit-note "$AGENT_ROLE" --stage "$HUB_STAGE" --code "$c" >&2; exit $c'
+    note = 'marker=$1; python=$2; shift 2; "$@"; c=$?; printf "%s\n" "$c" > "$AGENT_EXIT_CODE_FILE.tmp"; mv "$AGENT_EXIT_CODE_FILE.tmp" "$AGENT_EXIT_CODE_FILE"; "$python" "$0" exit-note "$AGENT_ROLE" --stage "$HUB_STAGE" --code "$c" >/dev/null; exit $c'
     token = meta.get("process_token") or meta["session_id"]
     argv = ["/bin/sh", "-c", note, str(Path(__file__).resolve()), token, sys.executable] + argv
     env = child_env(meta["stage"], meta["tag"])
@@ -1616,9 +1616,7 @@ def task_is_closed(meta):
     events, torn = outcomes.read(file)
     current = run_identity(meta)["run"]
     current_index = next((i for i, ev in enumerate(events) if ev["type"] == "run_started" and ev["run_id"] == current), 0)
-    relevant = events[current_index:]
-    run_ids = {current, None} | {ev["run_id"] for ev in relevant if ev["type"] == "run_started"}
-    return torn or any(ev["type"] == "task_closed" and ev["run_id"] in run_ids for ev in relevant)
+    return torn or any(ev["type"] == "task_closed" for ev in events[current_index:])
 
 
 def recovery_guard(stage, meta, expected, now):
@@ -1650,6 +1648,7 @@ def _send_locked(stage: str, a, msg: str) -> int:
     meta = load_meta(stage, a.role)
     replay = os.environ.get(REPLAY_ENV) == "1"
     expected = getattr(a, "watchdog_run", None)
+    confirmed_reset = getattr(a, "quota_reset_at", None)
     live = alive(meta)
     run = (meta.get("runs") or [{}])[-1]
     registered = hc.roles_load(stage)["roles"].get(a.role)
@@ -1669,12 +1668,19 @@ def _send_locked(stage: str, a, msg: str) -> int:
         # Legacy runs may still be held for send/replay. Only newly recorded
         # exits are eligible for automatic recovery.
         lim = limit_details(meta, latest_run_log(meta))
+    if confirmed_reset and (live or not lim or lim.get("reset_at")):
+        raise hc.UsageError("--quota-reset-at requires a stopped run with an unknown quota reset")
     if not live and lim:
         now = now.astimezone(hc.dt.timezone.utc)
-        reset = quota_reset.parse_iso(lim.get("reset_at"))
-        reason = "reset unknown" if reset is None else (
-            f"held until {(reset + quota_reset.LIMIT_SLACK).isoformat(timespec='minutes')}"
-            if now < reset + quota_reset.LIMIT_SLACK else "")
+        failure_at = quota_reset.parse_iso(lim.get("at"))
+        if confirmed_reset and (failure_at is None or confirmed_reset < failure_at - quota_reset.SAME_MINUTE_GRACE):
+            raise hc.UsageError("--quota-reset-at predates the recorded quota failure")
+        reset = quota_reset.parse_iso(lim.get("reset_at")) or confirmed_reset
+        reason = ""
+        if reset is None:
+            reason = "reset unknown; supply its verified timestamp with --quota-reset-at ISO"
+        elif now < reset + quota_reset.LIMIT_SLACK:
+            reason = f"held until {(reset + quota_reset.LIMIT_SLACK).isoformat(timespec='minutes')}"
         if not reason and meta.get("engine") == "agy":
             blocked, live_reset = quota_reset.agy_hold(agy_windows(meta), now, after_reset=True)
             if blocked:
@@ -1683,7 +1689,7 @@ def _send_locked(stage: str, a, msg: str) -> int:
                     lim["reset_at"] = live_reset.isoformat()
                     save_meta(stage, a.role, meta)
         if not reason:
-            reason = quota_reset.newer_agent_hold(meta.get("engine", "claude"), quota_reset.parse_iso(lim.get("at")), now)
+            reason = quota_reset.newer_agent_hold(meta.get("engine", "claude"), failure_at, now)
         if reason:
             if replay:
                 return 0
@@ -1741,16 +1747,24 @@ def _send_locked(stage: str, a, msg: str) -> int:
             if agy_run is not None:
                 agy_worker.remove_workspace(agy_run.workspace)
             raise
+    dispatch_identity = expected or ({"identity": run_identity(meta)} if confirmed_reset else None)
+
     @contextmanager
     def dispatch_guard():
         import autopilot
         with autopilot.state_lock(stage), hc.roles_lock(stage):
-            recovery_guard(stage, meta, expected, core().clock())
+            recovery_guard(stage, meta, dispatch_identity, core().clock() if expected else hc.now())
+            if confirmed_reset:
+                # A verified operator timestamp is evidence for this run, not
+                # permission to bypass an active hold or restart a closed task.
+                run["limit_exit"] = {**lim, "reset_at": confirmed_reset.isoformat(), "reset_source": "operator"}
+                save_meta(stage, a.role, meta)
+                journal(stage, "cli", f"{a.role}: using operator-supplied quota reset {confirmed_reset.isoformat()}")
             yield
 
     pid = launch(meta, "\n\n".join(parts) + "\n\n(A message from the hub. The rules for talking to the hub are at the end of "
                  "the brief above: journal, report, inbox.)",
-                 resume=True, agy_run=agy_run, dispatch_guard=dispatch_guard if expected else None)
+                 resume=True, agy_run=agy_run, dispatch_guard=dispatch_guard if dispatch_identity else None)
     # only what this resume looked at leaves the queue (replayed, or already handled by the log)
     meta["inbox_unread"] = [u for u in meta.get("inbox_unread") or [] if u not in queued]
     save_meta(stage, a.role, meta)
@@ -1972,7 +1986,9 @@ def _run_stderr_tail(meta: dict, run: dict | None) -> str:
     path = Path(meta["dir"]) / "stderr.log"
     if not path.is_file():
         return ""
-    offset = int((run or {}).get("stderr_offset") or 0)
+    if not run or "stderr_offset" not in run:
+        return ""
+    offset = run["stderr_offset"]
     try:
         with path.open("rb") as fh:
             size = fh.seek(0, os.SEEK_END)
@@ -1995,7 +2011,8 @@ def limit_details(meta: dict, info: dict, code: int | None = None) -> dict | Non
     if result and not result.get("is_error") and code in (None, 0):
         return None
     run = (meta.get("runs") or [{}])[-1]
-    stderr = _run_stderr_tail(meta, run) if (not result and code != 0) else ""
+    # Only the wrapper knows stderr still ends at the provider's exit.
+    stderr = _run_stderr_tail(meta, run) if (not result and code not in (0, None)) else ""
     candidates = _limit_candidates(result, last_error=info.get("last_error"), last_api_error=info.get("last_api_error"),
                                    stderr_tail=stderr)
     matched = [text for text in candidates if quota_reset.is_limit_text(text)]
@@ -2173,7 +2190,7 @@ def parse_send(argv: list) -> argparse.Namespace:
     (argparse would take it for an option, and older versions stop the text at an option), except `--file`/`--brief`,
     refused: a message read from a file is not a send option. After `--` every word is the role or the text."""
     stage, resume_anyway, words, rest = None, False, [], list(argv[1:])
-    resume_reason, watchdog_run = None, None
+    resume_reason, watchdog_run, quota_reset_at = None, None, None
     while rest:
         w = rest.pop(0)
         if w == "--":
@@ -2183,6 +2200,11 @@ def parse_send(argv: list) -> argparse.Namespace:
             resume_reason = w.split("=", 1)[1] if "=" in w else (rest.pop(0) if rest else "")
             if resume_reason not in ("review_fix", "ci_fix", "reply", "rebase", "recovery", "other"):
                 raise hc.UsageError("invalid --resume-reason")
+        elif w == "--quota-reset-at" or w.startswith("--quota-reset-at="):
+            value = w.split("=", 1)[1] if "=" in w else (rest.pop(0) if rest else "")
+            quota_reset_at = quota_reset.parse_iso(value, require_zone=True)
+            if quota_reset_at is None:
+                raise hc.UsageError("--quota-reset-at requires an ISO timestamp with explicit timezone")
         elif w == "--watchdog-run":
             try:
                 watchdog_run = json.loads(rest.pop(0))
@@ -2209,8 +2231,11 @@ def parse_send(argv: list) -> argparse.Namespace:
             words.append(w)
     if not words:
         raise hc.UsageError("agent send: the role is required")
-    return argparse.Namespace(cmd="send", role=words[0], text=words[1:], stage=stage, resume_anyway=resume_anyway, resume_reason=resume_reason,
-                              watchdog_run=watchdog_run)
+    if quota_reset_at and (watchdog_run or os.environ.get(REPLAY_ENV) == "1"):
+        raise hc.UsageError("--quota-reset-at is for an explicit send")
+    return argparse.Namespace(cmd="send", role=words[0], text=words[1:], stage=stage,
+                              resume_anyway=resume_anyway, resume_reason=resume_reason,
+                              watchdog_run=watchdog_run, quota_reset_at=quota_reset_at)
 
 
 def main(argv: list) -> int:
@@ -2282,6 +2307,7 @@ def main(argv: list) -> int:
     se.add_argument("text", nargs="*", help="text; without text, resume with the unread inbox messages (there is no "
                     "--file: send a pointer, \"Read FILE and …\")")
     se.add_argument("--stage")
+    se.add_argument("--quota-reset-at", metavar="ISO", help="verified reset for a paused run whose CLI omitted the deadline")
     se.add_argument("--resume-anyway", action="store_true",
                     help="resume a stopped agent although its context is above AGENT_HUB_RESUME_MAX_CTX")
     se.add_argument("--resume-reason", choices=("review_fix", "ci_fix", "reply", "rebase", "recovery", "other"))

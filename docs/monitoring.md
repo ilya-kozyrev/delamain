@@ -188,14 +188,17 @@ keeps the previous journal lines eligible for delivery after the new reset.
 
 For headless Claude, Codex and agy, the exit wrapper records the limit on the latest run. A new
 watchdog installation does not replay historical executor log entries. `agent send` and the exit
-wrapper's unread-inbox replay honor the quota hold. The automated send rechecks the registered session
+wrapper's unread-inbox replay honor the quota hold. When the CLI omitted the deadline, an operator
+who has verified the provider's reset can pass `agent send --quota-reset-at ISO <role> "<message>"`
+with a timezone-qualified timestamp. The same five-minute delay applies. The automated send rechecks the registered session
 and run, task closure, stage pause and pending takeover at dispatch. For agy it also checks both Gemini
 usage buckets when available, including a reported zero with no reset. Newer Claude or Codex limit
 records in the same Delamain home hold an older recovery for that engine.
 
 Recovery dispatches at most once for the observed failure. An uncertain dispatch stays fenced. The
 automatic recovery window ends one hour after the earliest eligible wake, so an old limit does not
-revive abandoned work. Claude Desktop and terminal hubs get a quota-specific notification when the
+revive abandoned work. The stage journal reports an expired recovery once and leaves the session available
+for manual continuation. Claude Desktop and terminal hubs get a quota-specific notification when the
 reset is known. A handoff, retired role, explicit task closure or stage pause prevents an automated
 executor resume. For a registered background Claude hub, use `watchdog quiet` or retire its role to
 record an intentional stop. A raw `claude stop` can leave the same saved job as an unplanned exit.

@@ -58,13 +58,15 @@ def is_limit_text(text: str | None) -> bool:
     return isinstance(text, str) and bool(LIMIT_RE.search(text))
 
 
-def parse_iso(raw: str | None, default_tz=None) -> dt.datetime | None:
+def parse_iso(raw: str | None, default_tz=None, *, require_zone=False) -> dt.datetime | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
     tz = default_tz or hc.TZ
     try:
         t = dt.datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
     except ValueError:
+        return None
+    if require_zone and t.tzinfo is None:
         return None
     return _aware(t, tz).astimezone(dt.timezone.utc)
 
@@ -194,7 +196,7 @@ def agy_hold(windows, now, *, after_reset=False):
     for remaining, raw in windows.values():
         if remaining is None or remaining > 0:
             continue
-        reset = parse_iso(raw) if isinstance(raw, str) and re.search(r"(?:Z|[+-]\d{2}:?\d{2})$", raw) else None
+        reset = parse_iso(raw, require_zone=True)
         if reset is None or (after_reset and reset <= now):
             return True, None
         resets.append(reset)
