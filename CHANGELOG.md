@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Gemini bench published.** [docs/benchmarks/2026-12-gemini](docs/benchmarks/2026-12-gemini/README.md) holds the
+  December 2026 worker trial (score, excess and weighted score per model) and reviewer bench behind the Gemini guidance.
+
 ## 1.0.32 — 2026-12-10
 
 - **Continue after a usage limit resets.** Watchdog records the pause and resumes registered Claude
