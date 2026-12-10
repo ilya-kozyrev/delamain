@@ -192,8 +192,9 @@ trialled. Plan for a review and a round of fixes before the PR.
   quality of the fix; the order comes from diagnosis and behaviour on the test stand.
 - **State the tool-call budget and check it.** The brief recommended stopping at 100 calls; Neon made 105 and Hydrogen
   125, so treat the limit as soft for Gemini.
-- Cost is at list prices from a price aggregator, not a bill: a subscription run spends quota. All Gemini models share
-  one weekly and one 5-hour bar (`agy-review limits` shows both), and Gemini reviews draw on the same bars.
+- Cost is an estimate, not a bill (a subscription run spends quota): Codex and Gemini tokens at list prices from a price
+  aggregator, Claude as its run log reports it. All Gemini models share one weekly and one 5-hour bar
+  (`agy-review limits` shows both), and Gemini reviews draw on the same bars.
 - Gemini 4 Carbon had no worker run. As a reviewer it was measured and is
   [not recommended](../../../docs/reviewers.md#gemini-models-as-reviewers), mainly for its quota cost.
 
