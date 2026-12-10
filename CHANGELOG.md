@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.32 — 2026-12-10
+
 - **Continue after a usage limit resets.** Watchdog records the pause and resumes registered Claude
   background hubs, eligible Codex app threads, and headless Claude, Codex and agy runs in their existing
   sessions after a known reset. It leaves cancelled tasks and retired roles alone. A quota-held executor
