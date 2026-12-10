@@ -135,6 +135,40 @@ AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T19:24:00+03:00" "$
 check "$(FX claude-calls "$R/claude.log" | grep -c '^resume ')" 1 "same Claude quota episode stays dispatched across ticks"
 check "$(grep -c 'paused on usage limit' "$(journal sbg)")" 1 "one dated quota pause in the stage journal"
 
+# Invalid JSON/exit status must leave liveness unknown until a valid
+# retry. Recover the same unlisted job when the second listing succeeds.
+RETRY_SID=12121212-1212-4212-8212-121212121212
+mkdir -p "$R/sretry/coordinator/work"
+"$B/roles" set --stage sretry hub "$RETRY_SID" --kind cli --tag hub-7 > /dev/null
+FX hubfield sretry host bg; FX backdate sretry 180; FX job "$RETRY_SID" "$CWD"
+cp "$CLAUDE_CONFIG_DIR/projects/p/$BG_SID.jsonl" "$CLAUDE_CONFIG_DIR/projects/p/$RETRY_SID.jsonl"
+FX rows "$FAKE_WD_ROWS"
+cat > "$FB2/claude-retry" <<'SH'
+#!/bin/sh
+if [ "$1" = agents ] && [ ! -f "$TEST_LIST_RETRIED" ]; then
+    touch "$TEST_LIST_RETRIED"
+    printf '[]\n'
+    exit 1
+fi
+exec "$TEST_CLAUDE" "$@"
+SH
+chmod +x "$FB2/claude-retry"
+: > "$R/claude.log"
+CLAUDE_BIN="$FB2/claude-retry" TEST_LIST_RETRIED="$R/list-retried" TEST_CLAUDE="$CLAUDE_BIN" \
+  AGENT_HUB_WATCHDOG_NOW="2026-12-09T15:59:00Z" "$B/watchdog" run --stage sretry > "$R/retry.out"
+test -f "$R/list-retried" && grep -q "woke hub-7" "$R/retry.out"
+check $? 0 "transient failed Claude listing is retried before waking the same job"
+check "$(FX claude-calls "$R/claude.log" | grep -c "^resume $RETRY_SID ")" 1 "Claude listing retry kept session identity"
+
+# A real refusal with no deadline holds even when an addressed line waits.
+printf '%s\n' '{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","timestamp":"2026-12-09T13:33:00Z"}' \
+  > "$CLAUDE_CONFIG_DIR/projects/p/$RETRY_SID.jsonl"
+: > "$R/claude.log"
+AGENT_HUB_WATCHDOG_NOW="2026-12-09T16:19:00Z" "$B/watchdog" run --stage sretry > "$R/unknown.out"
+grep -q 'reset unknown' "$R/unknown.out"
+check $? 0 "unknown Claude reset is recorded as a pause"
+check "$(FX claude-calls "$R/claude.log" | grep -c '^resume ')" 0 "unknown Claude reset makes zero resume calls"
+
 # Desktop hub: held before 18:55, notify-only after 18:55
 DSK_LOCAL=local_22222222-2222-4222-8222-222222222222
 DSK_CLI=22222222-2222-4222-8222-222222222222
