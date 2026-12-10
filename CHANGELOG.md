@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Resume work after a five-hour usage limit.**
+  - `watchdog install` now writes `CLAUDE_BIN=desktop` instead of a version-pinned Claude Desktop bundle path, and
+    `find_claude()` recovers when a previously pinned Desktop bundle directory has been removed by an auto-update,
+    preventing `claude --bg` hubs from degrading to `claude-unknown` after a reset.
+  - `limit_reset()` handles same-minute / clock-skew reset timestamps without wrapping +24 h, plus `try again at`,
+    ordinal dates, 24 h times, ISO timestamps and relative reset durations (`reset after …`).
+  - Confirmed `codex-app` hubs (standalone `codex queue` and `watchdog native-plan`) and detached Codex hubs now
+    recognize quota-limit failures (`usage_limit_exceeded` / `rate_limit_exceeded`) with explicit reset evidence
+    (`error.message` or `token_count.rate_limits`), hold R3/R4 and `native-plan` while the window is closed, and
+    resume the same thread/session once `reset + 5 min` passes.
+  - Headless Claude, Codex and `agy` agents now normalize and record quota-limit exits (`EXIT …: LIMIT, resets …` and
+    `limit_exit` metadata), and `watchdog` resumes active, unretired, non-stopping workers via `agent send --resume-reason recovery`
+    once their reset + 5 min passes (holding while closed and skipping unknown reset times or stopped/retired roles).
+
 - **Gemini executors through Antigravity CLI.** Launch Neon, Hydrogen or Carbon with `agent spawn --engine agy`,
   see the worker in `agent status` and `agent-top`, and resume its saved conversation with `agent send`.
   Launch requires agy 1.5.27 or newer and checks the model catalog and both outcomes of its shell hook.

@@ -1455,11 +1455,26 @@ def cli_version(path: str, cwd=None, persist: bool = True) -> Optional[tuple]:
     return version
 
 
+def desktop_cli_dir() -> Path:
+    return Path.home() / "Library/Application Support/Claude/claude-code"
+
+
+def is_desktop_cli_path(path: Optional[str]) -> bool:
+    """Whether `path` points inside the macOS Claude Desktop versioned CLI bundle directory."""
+    if not path:
+        return False
+    p = Path(path)
+    if p.is_relative_to(desktop_cli_dir()):
+        return True
+    parts = p.parts
+    return "Library" in parts and "Application Support" in parts and "Claude" in parts and "claude-code" in parts
+
+
 def desktop_cli() -> Optional[tuple]:
     """(version, path) of the newest CLI bundled with Claude Desktop on macOS (the directory name is the version);
     None when there is none. Both layouts: <version>/claude.app and <version>/<build hash>/claude.app (Desktop since
     2.1.29x)."""
-    base = Path.home() / "Library/Application Support/Claude/claude-code"
+    base = desktop_cli_dir()
     found = []
     for pattern in ("*/claude.app/Contents/MacOS/claude", "*/*/claude.app/Contents/MacOS/claude"):
         for d in base.glob(pattern):
@@ -1488,10 +1503,15 @@ def find_claude(cwd=None, persist: bool = True) -> Optional[Cli]:
         app = desktop_cli()
         if not app:
             raise Failure("CLAUDE_BIN=desktop, but no CLI bundled with Claude Desktop was found under "
-                          f"{Path.home() / 'Library/Application Support/Claude/claude-code'}")
+                          f"{desktop_cli_dir()}")
         return Cli(app[1], app[0], "CLAUDE_BIN=desktop")
     if b:
-        return Cli(b, cli_version(b, cwd, persist), "CLAUDE_BIN")
+        if is_desktop_cli_path(b) and not Path(b).exists():
+            app = desktop_cli()
+            if app:
+                return Cli(app[1], app[0], f"CLAUDE_BIN bundle missing ({b}); using newest Desktop bundle")
+        else:
+            return Cli(b, cli_version(b, cwd, persist), "CLAUDE_BIN")
     on_path, app = shutil.which("claude"), desktop_cli()
     if on_path:
         pv = cli_version(on_path, cwd, persist)

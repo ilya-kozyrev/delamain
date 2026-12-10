@@ -126,6 +126,7 @@ Exit: 0 ok, 1 failure / unknown agent, 2 usage.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, nullcontext
 import fcntl
 import json
 import os
@@ -150,6 +151,7 @@ import worktrees  # noqa: E402
 import desktop_idle  # noqa: E402
 import worktree_prep  # noqa: E402
 import provenance  # noqa: E402
+import quota_reset  # noqa: E402
 import task_outcomes as outcomes  # noqa: E402
 
 import importlib.machinery  # noqa: E402
@@ -741,7 +743,7 @@ def capture_end(meta, code=None, observed=False, reason=None):
         if not any(ev.get("type") == "system" and ev.get("subtype") == "init" for ev in normalized):
             reason = reason or "init_failure"
         status = reported_status(meta["stage"], meta, run, final)
-        limit = limit_stop(result) is not None
+        limit = not meta.get("stopping") and isinstance(run.get("limit_exit"), dict)
         clean = (observed or code == 0) and result.get("subtype") == "success" and not result.get("is_error")
         if limit:
             status = None
@@ -787,16 +789,16 @@ class ReportedResumeFailure(hc.Failure):
     """The launcher already journaled the resume failure while holding the agent lock."""
 
 
-def launch(meta: dict, prompt: str, resume: bool, agy_run=None) -> int:
+def launch(meta: dict, prompt: str, resume: bool, agy_run=None, *, dispatch_guard=None) -> int:
     try:
-        return launch_process(meta, prompt, resume, agy_run)
+        return launch_process(meta, prompt, resume, agy_run, dispatch_guard=dispatch_guard)
     except BaseException:
         if agy_run is not None:
             agy_worker.remove_workspace(agy_run.workspace)
         raise
 
 
-def launch_process(meta: dict, prompt: str, resume: bool, agy_run=None) -> int:
+def launch_process(meta: dict, prompt: str, resume: bool, agy_run=None, *, dispatch_guard=None) -> int:
     d = Path(meta["dir"])
     engine = meta.get("engine", "claude")
     if engine == "codex":
@@ -806,7 +808,9 @@ def launch_process(meta: dict, prompt: str, resume: bool, agy_run=None) -> int:
     else:
         argv = claude_argv(meta, resume)
     log = d / "log.jsonl"
+    stderr_log = d / "stderr.log"
     offset = log.stat().st_size if log.exists() else 0
+    stderr_offset = stderr_log.stat().st_size if stderr_log.exists() else 0
     note = 'marker=$1; python=$2; shift 2; "$@"; c=$?; printf "%s\n" "$c" > "$AGENT_EXIT_CODE_FILE.tmp"; mv "$AGENT_EXIT_CODE_FILE.tmp" "$AGENT_EXIT_CODE_FILE"; "$python" "$0" exit-note "$AGENT_ROLE" --stage "$HUB_STAGE" --code "$c" >&2; exit $c'
     token = meta.get("process_token") or meta["session_id"]
     argv = ["/bin/sh", "-c", note, str(Path(__file__).resolve()), token, sys.executable] + argv
@@ -844,16 +848,27 @@ def launch_process(meta: dict, prompt: str, resume: bool, agy_run=None) -> int:
            "journal_offset": journal_file.stat().st_size if journal_file.exists() else 0, "id": run_id, "at": hc.now().isoformat(timespec="seconds"),
            "kind": "resume" if resume else "spawn", "prompt": stdin_file.name,
            "engine": engine, "requested_model": meta.get("requested_model", meta.get("model")), "effort": meta.get("effort"),
-           "log_offset": offset, "resume_reason": meta.pop("next_resume_reason", None)}
+           "log_offset": offset, "stderr_offset": stderr_offset, "resume_reason": meta.pop("next_resume_reason", None)}
     if agy_run is not None:
         run["agy_hook_workspace"] = agy_run.workspace.name
-    telemetry(outcomes.emit, outcome_stage(meta), meta, run_id, "run_started",
-              {k: run[k] for k in ("kind", "engine", "requested_model", "effort", "log_offset", "resume_reason", "journal_day", "journal_offset")} |
-              {"session_id": meta.get("session_id")})
     try:
-        with open(log, "ab") as out, open(d / "stderr.log", "ab") as err, open(stdin_file, "rb") as inp:
-            proc = subprocess.Popen(argv, cwd=meta["cwd"], stdin=inp, stdout=out, stderr=err,
-                                    env=env, start_new_session=True, close_fds=True)
+        with dispatch_guard() if dispatch_guard else nullcontext():
+            telemetry(outcomes.emit, outcome_stage(meta), meta, run_id, "run_started",
+                      {k: run[k] for k in ("kind", "engine", "requested_model", "effort", "log_offset", "resume_reason", "journal_day", "journal_offset")} |
+                      {"session_id": meta.get("session_id")})
+            with open(log, "ab") as out, open(d / "stderr.log", "ab") as err, open(stdin_file, "rb") as inp:
+                previous_run = meta["runs"][-1] if meta.get("runs") else {}
+                if resume and previous_run.get("limit_exit"):
+                    previous_run["quota_attempt"] = run_id
+                    save_meta(meta["stage"], meta["role"], meta)
+                try:
+                    proc = subprocess.Popen(argv, cwd=meta["cwd"], stdin=inp, stdout=out, stderr=err,
+                                            env=env, start_new_session=True, close_fds=True)
+                except OSError:
+                    # The launch failed before a child was created.
+                    if previous_run.pop("quota_attempt", None):
+                        save_meta(meta["stage"], meta["role"], meta)
+                    raise
     except OSError as exc:
         failed = dict(meta, runs=list(meta.get("runs") or []) + [run])
         telemetry(capture_end, failed, reason="launch_failure")
@@ -1177,7 +1192,6 @@ def cmd_spawn(a) -> int:
         hc.journal_append(stage, tag, f"EXIT {a.role}: spawn failed, no agent is running — {str(e)[:200]}"
                             + (f"; worktree {wt['path']} is left" if wt else ""))
         raise
-    save_meta(stage, a.role, meta)  # launch recorded the pid and the run; this keeps the init event's session id
     roles_cli.set_role(stage, a.role, meta["session_id"], "headless", tag=tag, title=meta["title"],
                        note=f"agent-spawn {model_name(meta)}", pid=pid, cwd=str(cwd), log=str(d / "log.jsonl"))
     with hc.roles_lock(stage):
@@ -1199,20 +1213,22 @@ def cmd_spawn(a) -> int:
     return 0
 
 
-def read_log(path: Path) -> dict:
+def read_log(path: Path, offset: int = 0) -> dict:
     """What the log of every run of the agent says: model turns (all runs, and the last run's), the last assistant
     text, the last result, whether a run started after it, the context size (the last model call's input: input plus
     cache tokens of the last main-thread assistant message — what agent-top shows as ctx; 0 when the log has none)."""
     turns, run_turns, last_text, last_block, results, last_type, ctx = set(), set(), "", "", [], "", 0
     started_after_result = False
+    last_error, last_api_error, rate_info = None, None, None
     try:
         fh = open(path, encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return {"turns": 0, "run_turns": 0, "last_text": "", "result": None, "events": 0, "running_after_result": False,
-                "ctx": 0}
+                "ctx": 0, "last_error": None, "last_api_error": None, "rate_info": None}
     n = 0
     agy = agy_worker.Normalizer()
     with fh:
+        fh.seek(offset)
         for raw in fh:
             try:
                 events = engines.normalize_event(json.loads(raw), agy)
@@ -1221,14 +1237,22 @@ def read_log(path: Path) -> dict:
             for ev in events:
                 n += 1
                 t = ev.get("type")
+                if t == "rate_limit_event" and isinstance(ev.get("rate_limit_info"), dict):
+                    rate_info = ev["rate_limit_info"]
+                    continue
+                if t == "error":
+                    last_error = ev
+                    continue
                 if ev.get("_engine") in ("codex", "agy"):
                     if t == "system" and ev.get("subtype") == "turn_start":
                         turns.add(n)
                         run_turns.add(n)
                         started_after_result = True
+                        last_error = last_api_error = None
                         continue
                     if t == "system" and ev.get("subtype") == "init":
                         run_turns = set()
+                        last_error = last_api_error = None
                     if t == "assistant":
                         for block in (ev.get("message") or {}).get("content") or []:
                             if block.get("type") == "text" and block.get("text", "").strip():
@@ -1244,7 +1268,14 @@ def read_log(path: Path) -> dict:
                 if t == "system" and ev.get("subtype") == "init":
                     started_after_result = True
                     run_turns = set()
+                    last_error = last_api_error = rate_info = None
+                elif t == "user":
+                    last_api_error = None
                 elif t == "assistant":
+                    if ev.get("isApiErrorMessage") is True:
+                        last_api_error = ev
+                    else:
+                        last_api_error = None
                     msg = ev.get("message") or {}
                     usage = msg.get("usage")
                     if isinstance(usage, dict) and not ev.get("parent_tool_use_id"):  # a sub-agent's call is not this context
@@ -1259,10 +1290,13 @@ def read_log(path: Path) -> dict:
                 elif t == "result":
                     results.append(ev)
                     started_after_result = False
+                    if not ev.get("is_error"):
+                        last_error = last_api_error = rate_info = None
                 last_type = t
     return {"turns": len(turns), "run_turns": len(run_turns), "last_text": last_text, "last_block": last_block,
             "result": results[-1] if results else None, "events": n, "running_after_result": started_after_result,
-            "last_type": last_type, "ctx": ctx}
+            "last_type": last_type, "ctx": ctx, "last_error": last_error, "last_api_error": last_api_error,
+            "rate_info": rate_info}
 
 
 def turns_text(info: dict) -> str:
@@ -1382,8 +1416,12 @@ def observe_death(stage: str, meta: dict, mtime) -> "str | object | None":
                 return None
             if not process_gone(fresh):
                 return None
+            info = latest_run_log(fresh)
+            lim = record_limit(fresh, info)
             telemetry(capture_end, fresh, observed=True)
-            info = read_log(Path(fresh["dir"]) / "log.jsonl")
+            if lim and claim_exit(stage, fresh):
+                return hc.journal_append(stage, fresh["tag"], limit_line(fresh, lim))
+
             if info["result"] and not info["running_after_result"]:
                 return None
             if not claim_exit(stage, fresh):
@@ -1559,15 +1597,79 @@ def append_inbox(meta, at, msg):
         fh.write(f"- {at:%Y-%m-%d %H:%M} {msg}\n")
 
 
+def run_identity(meta):
+    return {"session": meta.get("session_id"), "task": meta.get("task_id"),
+            "run": (meta.get("runs") or [{}])[-1].get("id")}
+
+
+def task_is_closed(meta):
+    if not meta.get("task_id"):
+        return False
+    file = outcomes.path(outcome_stage(meta), meta["task_id"])
+    events, torn = outcomes.read(file)
+    return torn or any(ev["type"] == "task_closed" and ev["source"] == "hub"
+                       and ev["run_id"] == run_identity(meta)["run"] for ev in events)
+
+
+def recovery_guard(stage, meta, expected, now):
+    import autopilot
+    roles = hc.roles_load(stage)["roles"]
+    if expected.get("identity") != run_identity(meta) or alive(meta) or task_is_closed(meta):
+        raise hc.Failure("watchdog selection no longer names a stopped run with unfinished work")
+    if hc.stage_closed(stage) or quota_reset.active_hold(stage, now):
+        raise hc.Failure("stage is closed or quiet")
+    pending = autopilot.load_state(stage).get("pending")
+    if pending and not pending.get("taken_over"):
+        raise hc.Failure("hub takeover is pending")
+    if expected.get("hub") is not None and roles.get("hub") != expected["hub"]:
+        raise hc.Failure("hub registry changed")
+    if not hc.session_matches(roles.get(meta["role"]), meta["session_id"]):
+        raise hc.Failure("agent registry changed")
+
+
 def _send_locked(stage: str, a, msg: str) -> int:
     meta = load_meta(stage, a.role)
-    if os.environ.get(REPLAY_ENV) == "1" and (a.role not in hc.roles_load(stage)["roles"] or meta.get("stopping")
-                                              or alive(meta) or not pending_unread(meta)):
-        return 0  # the exit wrapper's replay: stopped, already resumed by a send, or nothing left unread
-    if a.role not in hc.roles_load(stage)["roles"] or meta.get("stopping"):
-        raise hc.Failure(f"agent {a.role} was stopped (role retired); start a new one with agent spawn")
+    replay = os.environ.get(REPLAY_ENV) == "1"
+    expected = getattr(a, "watchdog_run", None)
+    live = alive(meta)
+    run = (meta.get("runs") or [{}])[-1]
+    registered = hc.roles_load(stage)["roles"].get(a.role)
+    if replay and (not registered or meta.get("stopping") or live or not pending_unread(meta)
+                   or (os.environ.get("AGENT_HUB_REPLAY_RUN") not in (None, run.get("id")))):
+        return 0
+    if not hc.session_matches(registered, meta["session_id"]) or meta.get("stopping"):
+        raise hc.Failure(f"agent {a.role} was stopped or replaced; start a new one with agent spawn")
+    now = hc.now()
+    if expected:
+        # The watchdog uses a single tick clock, including its test override.
+        from watchdog_receipts import core
+        now = core().clock()
+        recovery_guard(stage, meta, expected, now)
+    lim = run.get("limit_exit")
+    if not live and not lim and run.get("id") and "log_offset" in run:
+        # Legacy runs may still be held for send/replay. Only newly recorded
+        # exits are eligible for automatic recovery.
+        lim = limit_details(meta, latest_run_log(meta))
+    if not live and lim:
+        reset = quota_reset.parse_iso(lim.get("reset_at"))
+        reason = "reset unknown" if reset is None else (
+            f"held until {(reset + quota_reset.LIMIT_SLACK).isoformat(timespec='minutes')}"
+            if now < reset + quota_reset.LIMIT_SLACK else "")
+        if not reason and meta.get("engine") == "agy":
+            blocked, live_reset = quota_reset.agy_hold(agy_windows(meta), now, after_reset=True)
+            if blocked:
+                reason = f"quota still closed (reset {live_reset.isoformat() if live_reset else 'unknown'})"
+        if not reason:
+            reason = quota_reset.newer_agent_hold(meta.get("engine", "claude"), quota_reset.parse_iso(lim.get("at")), now)
+        if reason:
+            if replay:
+                return 0
+            raise hc.Failure(f"agent {a.role}: usage limit {reason}; unread messages stay queued")
+    if expected and expected.get("quota"):
+        reset = quota_reset.parse_iso((run.get("limit_exit") or {}).get("reset_at"))
+        if reset is None or now > reset + quota_reset.LIMIT_SLACK + quota_reset.RECOVERY_WINDOW or run.get("quota_attempt"):
+            raise hc.Failure("quota recovery expired or already attempted")
     lock_warning = ""
-    live = alive(meta)  # one reading: the checks and the branch below must agree on it
     if not live:
         telemetry(capture_end, meta, observed=True)
         meta["next_resume_reason"] = getattr(a, "resume_reason", None)
@@ -1620,16 +1722,24 @@ def _send_locked(stage: str, a, msg: str) -> int:
             if agy_run is not None:
                 agy_worker.remove_workspace(agy_run.workspace)
             raise
+    @contextmanager
+    def dispatch_guard():
+        import autopilot
+        with autopilot.state_lock(stage), hc.roles_lock(stage):
+            recovery_guard(stage, meta, expected, core().clock())
+            yield
+
     pid = launch(meta, "\n\n".join(parts) + "\n\n(A message from the hub. The rules for talking to the hub are at the end of "
                  "the brief above: journal, report, inbox.)",
-                 resume=True, agy_run=agy_run)
+                 resume=True, agy_run=agy_run, dispatch_guard=dispatch_guard if expected else None)
     # only what this resume looked at leaves the queue (replayed, or already handled by the log)
     meta["inbox_unread"] = [u for u in meta.get("inbox_unread") or [] if u not in queued]
     save_meta(stage, a.role, meta)
     with hc.roles_lock(stage):
         data = hc.roles_load(stage)
-        data["roles"][a.role]["pid"] = pid
-        hc.roles_save(stage, data)
+        if hc.session_matches(data["roles"].get(a.role), meta["session_id"]):
+            data["roles"][a.role]["pid"] = pid
+            hc.roles_save(stage, data)
     if meta.get("engine") == "codex" and meta.get("model"):
         for warning in model_catalog.Catalog().pin_warnings([meta["model"]], meta["cwd"]):
             print(warning, file=sys.stderr)
@@ -1778,10 +1888,12 @@ def hand_over_unread(stage: str, role: str) -> None:
     under the agent's lock, whether anything is left to deliver — a message queued after this point is not missed.
     A run that never started (no init: a failed resume) schedules nothing, so a failing replay does not repeat itself."""
     meta = load_meta(stage, role)
-    if role not in hc.roles_load(stage)["roles"] or not run_started(meta):
+    run = (meta.get("runs") or [{}])[-1]
+    if (run.get("limit_exit") or meta.get("stopping") or role not in hc.roles_load(stage)["roles"]
+            or not run_started(meta) or not pending_unread(meta)):
         return
     env = {k: v for k, v in os.environ.items() if k not in ("AGENT_ROLE", "AGENT_SESSION_ID", "AGENT_AGY_LOG", "AGENT_LOG_OFFSET", "AGENT_RUN_ID", "AGENT_TASK_ID", "AGENT_EXIT_CODE_FILE")}
-    env.update({"HUB_TAG": "inbox", REPLAY_ENV: "1"})  # the resume line is the plugin's, not the agent's own
+    env.update({"HUB_TAG": "inbox", REPLAY_ENV: "1", "AGENT_HUB_REPLAY_RUN": run.get("id", "")})  # the resume line is the plugin's, not the agent's own
     wait = 'i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; shift; exec "$@"'
     with open(Path(meta["dir"]) / "stderr.log", "ab") as err:
         subprocess.Popen(["/bin/sh", "-c", wait, "sh", str(os.getppid()), sys.executable, str(Path(__file__).resolve()),
@@ -1808,25 +1920,137 @@ def run_started(meta: dict) -> bool:
     return False
 
 
-LIMIT_RE = re.compile(r"hit your (?:[\w-]+ )?(?:usage )?limit", re.I)
-LIMIT_RESET_RE = re.compile(r"(?:resets|try again at)\s+([^\n·]*?)\s*\.?\s*(?:$|\n|·)", re.I)
+def _limit_candidates(r: dict, last_error=None, last_api_error=None, stderr_tail: str = "") -> list[str]:
+    texts = []
+    if isinstance(r, dict) and r.get("is_error"):
+        if r.get("_engine") == "codex":
+            for e in r.get("errors") or []:
+                if isinstance(e, dict):
+                    msg = e.get("message") or ""
+                    code = e.get("codex_error_info") or ""
+                    if code in ("usage_limit_exceeded", "rate_limit_exceeded") and not quota_reset.is_limit_text(msg):
+                        texts.append(f"{code} {msg}".strip())
+                    else:
+                        texts.append(msg)
+                else:
+                    texts.append(e)
+        else:
+            texts.append(r.get("result"))
+    if not r or r.get("is_error"):
+        if isinstance(last_api_error, dict):
+            content = (last_api_error.get("message") or {}).get("content") or []
+            body = " ".join(str(c.get("text") or "") for c in content if isinstance(c, dict))
+            if last_api_error.get("error") == "rate_limit" or quota_reset.is_limit_text(body):
+                texts.append(body if quota_reset.is_limit_text(body) else f"rate_limit_exceeded {body}")
+        if isinstance(last_error, dict):
+            texts.append(last_error.get("message"))
+        if stderr_tail:
+            texts.append(stderr_tail)
+    return [t for t in texts if isinstance(t, str) and t.strip()]
 
 
-def limit_stop(r: dict):
-    """The usage-limit end of a run: None for any other result, else its reset time as the CLI printed it ("6:20pm
-    (Europe/Moscow)", "12:14 PM"), "" when the message has none. Claude: an error result whose text is `You've hit your
-    5-hour limit · resets 6:20pm (Europe/Moscow)` (HTTP 429); Codex: a failed turn, `You've hit your usage limit. … try
-    again at 12:14 PM.` (normalize_event keeps it in `errors`). Any other error, a 429 included, is not one."""
-    if not isinstance(r, dict) or not r.get("is_error"):
+def _run_stderr_tail(meta: dict, run: dict | None) -> str:
+    path = Path(meta["dir"]) / "stderr.log"
+    if not path.is_file():
+        return ""
+    offset = int((run or {}).get("stderr_offset") or 0)
+    try:
+        with path.open("rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            if offset > size:
+                return ""
+            fh.seek(max(offset, size - 8192))
+            return fh.read().decode("utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def latest_run_log(meta):
+    run = (meta.get("runs") or [{}])[-1]
+    return read_log(Path(meta["dir"]) / "log.jsonl", run.get("log_offset", 0))
+
+
+def limit_details(meta: dict, info: dict, code: int | None = None) -> dict | None:
+    """Quota evidence belonging to this invocation, including exits without a result."""
+    result = {} if info["running_after_result"] else (info["result"] or {})
+    if result and not result.get("is_error") and code in (None, 0):
         return None
-    # Codex: only the failure's own message (`errors`); its `result` is the assistant's last text, not an error text
-    texts = ([e.get("message") if isinstance(e, dict) else e for e in r.get("errors") or []]
-             if r.get("_engine") == "codex" else [r.get("result")])
-    for text in texts:
-        if isinstance(text, str) and LIMIT_RE.search(text):
-            m = LIMIT_RESET_RE.search(text)
-            return m.group(1).strip() if m else ""
-    return None
+    run = (meta.get("runs") or [{}])[-1]
+    stderr = _run_stderr_tail(meta, run) if (not result and code != 0) else ""
+    candidates = _limit_candidates(result, last_error=info.get("last_error"), last_api_error=info.get("last_api_error"),
+                                   stderr_tail=stderr)
+    matched = [text for text in candidates if quota_reset.is_limit_text(text)]
+    rejected = (info.get("rate_info") or {}).get("status") == "rejected"
+    if not matched and not rejected:
+        return None
+    log = Path(meta["dir"]) / "log.jsonl"
+    at = next((stamp for ev in (result, info.get("last_api_error"), info.get("last_error")) if ev
+               and (stamp := quota_reset.parse_iso(ev.get("timestamp")))), None)
+    if at is None:
+        # The wrapper writes the exit marker as soon as the CLI returns. Its
+        # mtime also anchors stderr-only messages and relative reset durations.
+        for path in (log.with_name(f"exit-{run.get('id')}.code"), log):
+            try:
+                at = hc.dt.datetime.fromtimestamp(path.stat().st_mtime, hc.TZ)
+                break
+            except FileNotFoundError:
+                continue
+        else:
+            at = hc.now()
+    engine = meta.get("engine", "claude")
+    zone = quota_reset.codex_cli_zone() if engine == "codex" else hc.TZ
+    resets = [quota_reset.parse_reset_time(at, text, zone, require_zone=zone is None) for text in matched]
+    if engine == "claude":
+        resets.append(quota_reset.claude_rate_limit_reset(info.get("rate_info"), at))
+    elif engine == "codex":
+        import codex_rollouts
+        import watchdog_codex
+        sid = meta.get("session_id")
+        rollout = codex_rollouts.INDEX.session(sid) if sid else None
+        failure = watchdog_codex.limit_turn(rollout[0], sid, hc.now()) if rollout else None
+        started = quota_reset.parse_iso(run.get("at"))
+        if failure and started and failure["at"] >= started:
+            hold = failure["hold_until"]
+            if hold is not None:
+                resets.append(hold - quota_reset.LIMIT_SLACK)
+            elif failure.get("exhausted"):
+                resets = []
+    elif engine == "agy":
+        for ev in (result, info.get("last_error") or {}):
+            if raw := ev.get("quota_reset"):
+                resets.append(quota_reset.parse_reset_time(at, f"resets at {raw}", require_zone=True))
+        if not any(resets):
+            blocked, reset = quota_reset.agy_hold(agy_windows(meta), at)
+            if blocked:
+                resets.append(reset)
+    reset = max((value for value in resets if value is not None), default=None)
+    return {"at": at.isoformat(), "reset_at": reset.isoformat() if reset is not None else None}
+
+
+def agy_windows(meta):
+    import agy_cli
+    try:
+        return agy_cli.gemini_windows(agy_worker.binary(meta["cwd"]))
+    except (hc.Failure, hc.UsageError, OSError):
+        return {}
+
+
+def record_limit(meta, info, code=None):
+    if meta.get("stopping") or not meta.get("runs"):
+        return None
+    run = meta["runs"][-1]
+    if lim := run.get("limit_exit"):
+        return lim
+    if lim := limit_details(meta, info, code):
+        run["limit_exit"] = lim
+        save_meta(meta["stage"], meta["role"], meta)
+    return lim
+
+
+def limit_line(meta, lim):
+    reset = quota_reset.parse_iso(lim.get("reset_at"))
+    deadline = (f"resets {reset.astimezone(hc.TZ):%Y-%m-%d %H:%M %Z}" if reset else "reset unknown")
+    return f"EXIT {meta['role']}: LIMIT, {deadline}; work paused — agent status {meta['role']}"
 
 
 def note_exit(a) -> int:
@@ -1837,7 +2061,8 @@ def note_exit(a) -> int:
     stopped says `LIMIT, resets <time>` (`LIMIT, reset unknown`) in place of `success, error`."""
     stage = hc.check_stage(a.stage or hc.default_stage())
     meta = load_meta(stage, a.role)
-    info = read_log(Path(meta["dir"]) / "log.jsonl")
+    info = latest_run_log(meta)
+    lim = record_limit(meta, info, a.code)
     # a result of an earlier run is not this run's: an init (or a Codex turn start) after the last result means the
     # run that just exited produced none (a resumed run that died, or was stopped, before its first answer)
     r = {} if info["running_after_result"] else (info["result"] or {})
@@ -1859,13 +2084,12 @@ def note_exit(a) -> int:
         explicit = reported_status(stage, meta, current_run, info.get("last_block") or info["last_text"]) if current_run else None
         word = explicit if explicit in ("BLOCKED", "QUESTION") else "REVIEWED" if is_review_role(meta) else "ENDED"
         why = "finished, outcome in its last answer" if OUTCOME_RE.search(last) else "finished, no status word in the journal"
+    elif lim:
+        print(hc.journal_append(stage, meta["tag"], limit_line(meta, lim)))
+        return 0
     else:
-        reset = limit_stop(r)
-        word, why = "EXIT", ((f"LIMIT, resets {reset}" if reset else "LIMIT, reset unknown") if reset is not None else
-                             f"{r.get('subtype')}, error" if r.get("is_error") else
+        word, why = "EXIT", (f"{r.get('subtype')}, error" if r.get("is_error") else
                              (r.get("subtype") or "no result — died or killed"))
-        if reset is not None:
-            last = ""  # the last text is the limit message itself: the line already says it
     print(hc.journal_append(stage, meta["tag"], f"{word} {a.role}: {why}; code {a.code}, turns {turns_text(info)}"
                             f"{'; last: ' + last[:160] if last else ''} — agent status {a.role}"))
     return 0
@@ -1910,7 +2134,12 @@ def cmd_outcome(a):
             raise ValueError("closure run_id does not belong to this task")
         ev = outcomes.event(task_id, run_id, obj["type"], obj["data"], "hub",
                             event_id=obj.get("event_id"), **extra)
-        outcomes.append(hc.root() / stage, ev)
+        with hc.roles_lock(stage):
+            if ev["type"] == "task_closed" and obj.get("run_id") is None:
+                # Bind to the latest invocation while serialized with watchdog dispatch.
+                latest, _ = outcomes.read(outcomes.path(hc.root() / stage, task_id))
+                ev["run_id"] = next((e["run_id"] for e in reversed(latest) if e["type"] == "run_started"), None)
+            outcomes.append(hc.root() / stage, ev)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise hc.UsageError(f"outcome: {exc}") from None
     print(outcomes.path(hc.root() / stage, task_id))
@@ -1923,7 +2152,7 @@ def parse_send(argv: list) -> argparse.Namespace:
     (argparse would take it for an option, and older versions stop the text at an option), except `--file`/`--brief`,
     refused: a message read from a file is not a send option. After `--` every word is the role or the text."""
     stage, resume_anyway, words, rest = None, False, [], list(argv[1:])
-    resume_reason = None
+    resume_reason, watchdog_run = None, None
     while rest:
         w = rest.pop(0)
         if w == "--":
@@ -1933,6 +2162,13 @@ def parse_send(argv: list) -> argparse.Namespace:
             resume_reason = w.split("=", 1)[1] if "=" in w else (rest.pop(0) if rest else "")
             if resume_reason not in ("review_fix", "ci_fix", "reply", "rebase", "recovery", "other"):
                 raise hc.UsageError("invalid --resume-reason")
+        elif w == "--watchdog-run":
+            try:
+                watchdog_run = json.loads(rest.pop(0))
+                if not isinstance(watchdog_run, dict):
+                    raise ValueError
+            except (IndexError, ValueError):
+                raise hc.UsageError("invalid watchdog run identity") from None
         elif w == "--resume-anyway":
             resume_anyway = True
         elif w == "--stage" or w.startswith("--stage="):
@@ -1952,7 +2188,8 @@ def parse_send(argv: list) -> argparse.Namespace:
             words.append(w)
     if not words:
         raise hc.UsageError("agent send: the role is required")
-    return argparse.Namespace(cmd="send", role=words[0], text=words[1:], stage=stage, resume_anyway=resume_anyway, resume_reason=resume_reason)
+    return argparse.Namespace(cmd="send", role=words[0], text=words[1:], stage=stage, resume_anyway=resume_anyway, resume_reason=resume_reason,
+                              watchdog_run=watchdog_run)
 
 
 def main(argv: list) -> int:

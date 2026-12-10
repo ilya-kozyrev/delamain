@@ -51,16 +51,25 @@ def candidate(wd, tick, stage):
     lines, night = wd.waiting_lines(tick, stage, rec), wd.night_work(tick, stage)
     rollout = codex_rollouts.INDEX.session(sid)
     last = wd.mtime_of(rollout[0]) if rollout else wd.parse_ts(rec.get("set_at"))
-    error = wc.retryable_turn(rollout[0], sid, tick.now) if rollout and wd.flag("AGENT_HUB_WATCHDOG_API_ERROR") else None
+    limit_ev = wc.limit_turn(rollout[0], sid, tick.now) if rollout else None
+    if limit_ev:
+        hold = limit_ev["hold_until"]
+        if hold is None or tick.now < hold:
+            return None, f"usage limit hold until {wd.iso(hold)}" if hold else "usage limit reset is unknown"
+        if not wd.flag("AGENT_HUB_WATCHDOG_API_ERROR"):
+            return None, "automatic quota recovery is disabled"
+    error = (limit_ev or wc.retryable_turn(rollout[0], sid, tick.now)
+             if rollout and wd.flag("AGENT_HUB_WATCHDOG_API_ERROR") else None)
     dead = (error["at"], error["error"]) if error and tick.now - error["at"] >= tick.wake_after else None
     if not (lines or night or dead):
         return None, "no aged unconsumed work or eligible final error"
     if last is None or tick.now - last < tick.wake_after:
         return None, "recent or unknown local activity; no silent-hub candidate"
-    failure = {**error, "at": wd.iso(error["at"])} if dead else None
+    failure = {"at": wd.iso(error["at"]), "turn_id": error["turn_id"], "error": error["error"]} if dead else None
     work = {"lines": [ln[1] for ln in lines], "night": night[1] if night else None, "failed_turn": failure}
     work_id = fingerprint(work)
-    why = receipts.guard(wd, tick.state, sid, tick.now, stage=stage, native=True)
+    why = receipts.guard(wd, tick.state, sid, tick.now, stage=stage, native=True,
+                         quota_turn=limit_ev["turn_id"] if limit_ev else None)
     if why:
         return None, why
     identity = fingerprint(rec)
@@ -141,6 +150,9 @@ def claim(wd, a):
                        "session": out["session"], "attempts": attempts, "acted_at": wd.iso(claimed_at),
                        "next_try_at": wd.iso(claimed_at + delay), "result": "unknown",
                        "attempt": token, "consumer": caller}
+            failed = out["failed_turn"]
+            if failed and failed["error"] in ("usage_limit_exceeded", "rate_limit_exceeded"):
+                episode["quota_turn"] = failed["turn_id"]
             receipts.remember(tick.state, episode)
             tick.state["stages"].setdefault(a.stage, {})["native_episode"] = episode
             wd.save_state(tick.state)  # before the native API: a lost reply cannot immediately send twice
