@@ -358,9 +358,9 @@ rules with `delegation try`; prefer explicit definitions when effort inheritance
   with `codex queue` in its own UUID; terminal/unknown hosts and unavailable runtime notify only. Registration requires
   the current thread and both app markers described below, excluding detached workers; old records need an app-side
   `hub takeover --session self` (same UUID/tag/shift). Detached hubs use `agent send`. Codex API-error recovery (R4)
-  covers only a final own-turn `task_complete.error.codex_error_info = server_overloaded`, with matching turn start
-  and no later user/turn boundary, rechecked before wake. Quota/auth/unknown errors and interruption never trigger R4.
-  See [host conditions](monitoring.md#which-host-is-woken-how).
+  handles a final own-turn overload or quota refusal, with a matching turn start and a fresh check before dispatch.
+  Quota recovery requires a confirmed reset and the same thread. See [host conditions](monitoring.md#which-host-is-woken-how)
+  and [quota recovery](monitoring.md#quota-recovery).
   The standalone CLI's shared-daemon proxy must reach the same app runtime; app markers and fake queue controls
   alone do not prove live Desktop wake. The standalone tick remains notify-only for an unavailable/separate runtime. Once a finite stage
   has no outstanding work or external waits, retire its active hub with `roles retire hub --stage S --note "stage complete"`.
