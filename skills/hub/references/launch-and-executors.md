@@ -176,18 +176,17 @@ and scan guards run only in Claude and Codex. Use a Claude or Codex reviewer for
 files), when the Gemini quota has room: `--engine agy --model neon` or `--model hydrogen`, with `--effort high` as
 trialled. Plan for a review and a round of fixes before the PR.
 
-| Model | Preliminary score, of 100 | Causes diagnosed, of 15 | Acceptance scenarios, of 6 | Cost, minutes | Gemini quota used: week, 5-hour window |
+| Model | Score, of 100 | Causes diagnosed, of 25 | Acceptance scenarios, of 6 | Cost, minutes | Gemini quota used: week, 5-hour window |
 |---|---|---|---|---|---|
-| Gemini 4 Hydrogen High | 69 | 11 | 6 | $4.52, 26 | 3.2 %, 13 % |
-| Gemini 4 Neon High | 67 | 10 | 6 | $5.69, 18 | 5.0 %, 17 % |
-| Codex Sol 6.2 High | 61 | 8 | 6 | $2.49, 24 | — |
-| Claude Opus 5.5 High | 57 | 9 | 5 | $4.75, 28 | — |
-| Claude Sonnet 5.5 High | 52 | 7 | 5 | $1.64, 20 | — |
-| Codex Terra 6.1 High | 41 | 8 | 3 | not priced, 4 (partial result) | — |
+| Gemini 4 Hydrogen High | 70 | 19 | 6 | $4.52, 26 | 3.2 %, 13 % |
+| Gemini 4 Neon High | 64 | 15 | 6 | $5.69, 18 | 5.0 %, 17 % |
+| Codex Sol 6.2 High | 62 | 14 | 6 | $2.49, 24 | — |
+| Claude Opus 5.5 High | 53 | 12 | 5 | $4.75, 28 | — |
+| Claude Sonnet 5.5 High | 46 | 8 | 5 | $1.64, 20 | — |
+| Codex Terra 6.1 High | 36 | 10 | 3 | not priced, 4 (partial result) | — |
 
-- **The evidence is one task** (a diagnosis and fix in this repository, one run per model, December 2026), and the
-  scores are preliminary: two of the three judges had reported, Astra and Fable, with Carbon's ballot pending. It does
-  not rank the models on other work.
+- **The evidence is one task** (a diagnosis and fix in this repository, one run per model, December 2026), scored by
+  three judges: Astra, Fable and Carbon, the last on the top three only. It does not rank the models on other work.
 - **No result was ready for a PR.** The judges confirmed defects in all six, enough to score every one zero for the
   quality of the fix; the order comes from diagnosis and behaviour on the test stand.
 - **State the tool-call budget and check it.** The brief recommended stopping at 100 calls; Neon made 105 and Hydrogen
