@@ -524,7 +524,10 @@ for name in ("cl", "cx", "agy"):
 PYCODE
 check $? 0 "all engines resume the original session, including the unread inbox message"
 # Even an explicit operator send waits for the verifiable reset. Test
-# against an earlier refusal emitted by the fake provider, not edited metadata.
+# against an earlier refusal emitted by the fake provider. Keep this
+# account timeline separate from the other fixtures' later refusals.
+ORIGINAL_TEST_HOME=$AGENT_HUB_HOME
+new_home
 MANUAL_CWD=$R/manual; mkdir -p "$MANUAL_CWD"
 echo "Continue the original work." > "$MANUAL_CWD/b.md"
 TEST_PAUSE="$R/queued-manual" TEST_UNKNOWN_RESET="$(utc_iso -20)Z" "$B/agent" spawn --stage smanual \
@@ -541,8 +544,12 @@ check $? 1 "plain send refuses to guess an unknown reset"
 check $? 1 "operator timestamp in the future does not allow an early launch"
 "$B/agent" send --stage smanual --quota-reset-at "$(utc_iso -40)Z" worker "reset before the refusal" > "$R/manual-old.out" 2>&1
 check $? 2 "operator timestamp older than the refusal is rejected"
-"$B/agent" send --stage smanual --quota-reset-at "$(utc_iso -10)Z" worker "confirmed provider reset" > "$R/manual-ok.out" 2>&1
-check $? 0 "verified elapsed reset allows an explicit send"
+if "$B/agent" send --stage smanual --quota-reset-at "$(utc_iso -10)Z" worker "confirmed provider reset" > "$R/manual-ok.out" 2>&1; then
+  check 0 0 "verified elapsed reset allows an explicit send"
+else
+  cat "$R/manual-ok.out"
+  check 1 0 "verified elapsed reset allows an explicit send"
+fi
 python3 - "$MANUAL_CWD/cl_calls.jsonl" <<'PYCODE'
 import json, sys
 first, second = [json.loads(line) for line in open(sys.argv[1])]
@@ -551,6 +558,7 @@ assert second["prompt"].count("queued while the worker was running") == 1
 assert "confirmed provider reset" in second["prompt"]
 PYCODE
 check $? 0 "manual confirmation resumes the same session and keeps its unread message"
+export AGENT_HUB_HOME=$ORIGINAL_TEST_HOME
 
 python3 "$T/watchdog_quota_edges.py" "$B"
 check $? 0 "quota evidence, ambiguity and final executor and Codex dispatch guards"

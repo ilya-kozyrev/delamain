@@ -140,6 +140,15 @@ def executor_checks(wd):
         ag.save_meta(stage, role, meta)
         wd.rule_agents(tick, stage, {}, None)
         assert any("would resume worker" in line["text"] for line in tick.actions), tick.actions
+        assert not quota.newer_agent_hold("claude", FAILED, NOW)
+        other = base / "agents" / "newer" / "meta.json"
+        other.parent.mkdir()
+        other.write_text(json.dumps({"engine": "claude", "runs": [{"limit_exit": {
+            "at": FAILED.isoformat(), "reset_at": RESET.isoformat(),
+        }}]}))
+        assert "newer claude limit" in quota.newer_agent_hold("claude", START, NOW)
+        assert not quota.newer_agent_hold("codex", START, NOW)
+        other.unlink()
         for override in ({"session": str(uuid4())}, None):
             hc.roles_save(stage, {"roles": {role: override} if override else {}, "retired": []})
             try:
