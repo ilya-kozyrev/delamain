@@ -57,10 +57,14 @@ def codex_checks(wd, rollout):
     write_rollout(rollout, start(START, "own"))
     stage = "codex-edges"
     rec = {"session": SID, "engine": "codex", "host": "codex-app"}
-    with patch.object(codex.codex_rollouts.INDEX, "session", return_value=(rollout, None, FAILED.timestamp())), (
-        patch.object(codex.codex_sessions, "runtime_status", side_effect=commit_error_during_probe)
-    ), patch.object(wd, "clock", return_value=NOW), patch.object(codex.subprocess, "run") as queue:
-        tick = wd.Tick(True, True)
+    tick = wd.Tick(True, True)
+    tick.now = NOW
+    with (
+        patch.object(codex.codex_rollouts.INDEX, "session", return_value=(rollout, None, FAILED.timestamp())),
+        patch.object(codex.codex_sessions, "runtime_status", side_effect=commit_error_during_probe),
+        patch.object(wd, "clock", side_effect=[FAILED - dt.timedelta(seconds=1), NOW, NOW]),
+        patch.object(codex.subprocess, "run") as queue,
+    ):
         res = codex._wake_locked(stage, rec, "fixture", True, wd=wd, tick=tick)
         assert not res["ok"] and "current quota failure" in res["detail"], res
         queue.assert_not_called()

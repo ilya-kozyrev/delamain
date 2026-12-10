@@ -133,7 +133,7 @@ def limit_turn(path, sid: str, now: datetime) -> dict | None:
     return limit
 
 
-def state(stage: str, rec: dict, now: datetime) -> dict:
+def state(stage: str, rec: dict, now: datetime, *, clock=None) -> dict:
     """Unknown liveness or host means notify. The core handles detached agents."""
     result = {"busy": None, "last_activity": None, "dead_turn": None,
               "transport": "notify", "why": "no recorded Codex thread UUID"}
@@ -144,6 +144,7 @@ def state(stage: str, rec: dict, now: datetime) -> dict:
     status = status if isinstance(status, str) else None
     result["busy"] = {"active": True, "idle": False}.get(status)
     # A quota refusal can finish while the runtime probe is in flight.
+    now = clock() if clock else now
     rollout = codex_rollouts.INDEX.session(sid)
     if rollout:
         result["last_activity"] = datetime.fromtimestamp(rollout[2], timezone.utc)
@@ -212,9 +213,9 @@ def wake(stage: str, rec: dict, text: str, dry_run: bool, expected_error=None, *
 
 def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error=None, *, wd, tick) -> dict:
     """Recheck liveness and host immediately before a same-thread queue; no fallback."""
-    now = wd.clock()
     codex_rollouts.INDEX.checked = None  # a resumed thread may have a newer rollout
-    current = state(stage, rec, now)
+    current = state(stage, rec, wd.clock(), clock=wd.clock)
+    now = wd.clock()
     if current["busy"] is not False or current["transport"] != "codex-queue":
         return {"ok": False, "how": "notify", "detail": current["why"]}
     error = current["dead_turn"]
