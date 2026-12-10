@@ -1135,15 +1135,17 @@ def drop_dead(stage: str, n: int, cwd, succ: int) -> None:
                                          f"{pend.get('id') or pend.get('role')}): it did not take over and is not running")
 
 
-def list_agents(cli_path: str, cwd=None) -> Optional[list]:
+def list_agents(cli_path: str, cwd=None, *, timeout=30) -> Optional[list]:
     """The rows of `claude agents --json`; None when the call fails (never an empty list for a failure)."""
     try:
-        res = subprocess.run([cli_path, "agents", "--json"], capture_output=True, text=True, timeout=30,
+        res = subprocess.run([cli_path, "agents", "--json"], capture_output=True, text=True, timeout=timeout,
                              env=child_env(), stdin=subprocess.DEVNULL, cwd=str(cwd) if cwd else None)
-        rows = json.loads(res.stdout)
+        if res.returncode:
+            return None
+        rows = json.loads(clean(res.stdout))
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
-    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else None
+    return rows if isinstance(rows, list) and all(isinstance(row, dict) for row in rows) else None
 
 
 def stop_recorded(stage: str, pend: dict, cwd, force: bool) -> str:

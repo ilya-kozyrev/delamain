@@ -5,8 +5,8 @@ Terminal and legacy/unknown hosts remain notify-only, regardless of rollout sour
 
 The 0.160.0 scratch control proved that queue starts an idle app-server turn.
 A notLoaded reply is local to one server, not a global writer lock. Never use
-exec resume here. R4 accepts only a final, own-turn server_overloaded error;
-completion, interruption, quota/auth and untyped errors never authorize retry.
+exec resume here. R4 accepts a final, own-turn server_overloaded error or a
+quota error after its verified reset.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ import codex_sessions
 import autopilot
 import engines
 import hubcore as hc
+import quota_reset
 import watchdog_receipts as receipts
 
 
@@ -34,8 +35,8 @@ def _session(rec: dict) -> str | None:
         return None
 
 
-def retryable_turn(path, sid: str, now: datetime) -> dict | None:
-    """Bounded persisted evidence: only terminal overload of the last own turn is retryable.
+def _scan_rollout(path, sid: str, now: datetime) -> tuple[dict | None, dict | None]:
+    """Bounded persisted evidence: (overload_turn, quota_limit_turn) when the last own turn ended on one.
 
     A runtime ErrorNotification may be recoverable; task_complete.error instead
     records the final outcome. Require matching start/id and exclude inherited
@@ -51,7 +52,7 @@ def retryable_turn(path, sid: str, now: datetime) -> dict | None:
         with path.open("rb") as f:
             head = json.loads(f.readline(256_001))
             if head.get("type") != "session_meta" or head.get("payload", {}).get("id") != sid:
-                return None
+                return None, None
             birth = stamp(head.get("timestamp"))
             f.seek(0, 2)
             offset = max(0, f.tell() - 512_000)
@@ -60,28 +61,34 @@ def retryable_turn(path, sid: str, now: datetime) -> dict | None:
                 f.readline()  # discard the first potentially partial line
             data = f.read()
         if birth is None or not data.endswith(b"\n"):
-            return None
-        started, started_time, candidate = None, None, None
+            return None, None
+        started, started_time = None, None
+        overload_candidate, limit_candidate = None, None
+        latest_rate_limits = None
         for line in data.splitlines():
             ev = json.loads(line)
             payload = ev.get("payload")
             if not isinstance(payload, dict):
-                return None
+                return None, None
             if ev.get("type") == "response_item" and payload.get("role") == "user":
-                candidate = None  # input of an already started turn preserves its start
+                overload_candidate = limit_candidate = None  # input of an already started turn preserves its start
             if ev.get("type") != "event_msg":
                 continue
             kind, at = payload.get("type"), stamp(ev.get("timestamp"))
             if kind == "user_message":
-                candidate = None
-            elif kind in ("turn_aborted", "error"):
-                started, candidate = None, None
+                overload_candidate = limit_candidate = None
+            elif kind == "turn_aborted":
+                started = overload_candidate = limit_candidate = None
+            elif kind == "token_count":
+                if started and at and started_time <= at <= now and isinstance(payload.get("rate_limits"), dict):
+                    latest_rate_limits = payload["rate_limits"]
             elif kind == "task_started":
                 started = payload if at and birth <= at <= now else None
                 started_time = at
-                candidate = None
+                latest_rate_limits = None
+                overload_candidate = limit_candidate = None
             elif kind == "task_complete":
-                candidate = None
+                overload_candidate = limit_candidate = None
                 error = payload.get("error")
                 turn = payload.get("turn_id")
                 if (started and isinstance(turn, str) and turn and turn == started.get("turn_id")
@@ -90,28 +97,59 @@ def retryable_turn(path, sid: str, now: datetime) -> dict | None:
                         and payload["started_at"] == started.get("started_at")
                         and type(payload.get("completed_at")) is int
                         and payload["started_at"] <= payload["completed_at"] <= now.timestamp()
-                        and isinstance(error, dict) and error.get("codex_error_info") == "server_overloaded"
+                        and isinstance(error, dict)
                         and at and started_time <= at <= now):
-                    candidate = {"at": at, "turn_id": turn, "error": "server_overloaded"}
+                    info = error.get("codex_error_info")
+                    msg = error.get("message") if isinstance(error.get("message"), str) else ""
+                    if info == "server_overloaded":
+                        overload_candidate = {"at": at, "turn_id": turn, "error": "server_overloaded"}
+                    elif info in ("usage_limit_exceeded", "rate_limit_exceeded") or (
+                            info is None and quota_reset.is_limit_text(msg)):
+                        exhausted, reset_at = quota_reset.codex_rate_limit_reset(latest_rate_limits, at)
+                        if not exhausted:
+                            # The App renders times in its own timezone. Prefer an exact
+                            # timestamp from this turn and never interpret bare times as UTC.
+                            reset_at = quota_reset.parse_reset_time(at, msg, require_zone=True)
+                        limit_candidate = {
+                            "at": at, "turn_id": turn, "error": str(info or "usage_limit_exceeded"),
+                            "hold_until": reset_at + quota_reset.LIMIT_SLACK if reset_at else None,
+                            "quota": True, "exhausted": exhausted,
+                        }
                 started = None
-        return candidate
+        return overload_candidate, limit_candidate
     except (OSError, ValueError, AttributeError, TypeError):
-        return None
+        return None, None
 
 
-def state(stage: str, rec: dict, now: datetime) -> dict:
+def retryable_turn(path, sid: str, now: datetime) -> dict | None:
+    """Return final own-turn server_overloaded or quota-limit-with-reset evidence."""
+    overload, limit = _scan_rollout(path, sid, now)
+    return overload or limit
+
+
+def limit_turn(path, sid: str, now: datetime) -> dict | None:
+    """Return final own-turn quota evidence, regardless of host transport or known reset."""
+    _, limit = _scan_rollout(path, sid, now)
+    return limit
+
+
+def state(stage: str, rec: dict, now: datetime, *, clock=None) -> dict:
     """Unknown liveness or host means notify. The core handles detached agents."""
     result = {"busy": None, "last_activity": None, "dead_turn": None,
               "transport": "notify", "why": "no recorded Codex thread UUID"}
     sid = _session(rec)
     if sid is None:
         return result
-    rollout = codex_rollouts.INDEX.session(sid)
-    if rollout:
-        result["last_activity"] = datetime.fromtimestamp(rollout[2], timezone.utc)
     status = codex_sessions.runtime_status(sid, rec.get("cwd"))
     status = status if isinstance(status, str) else None
     result["busy"] = {"active": True, "idle": False}.get(status)
+    # A quota refusal can finish while the runtime probe is in flight.
+    now = clock() if clock else now
+    rollout = codex_rollouts.INDEX.session(sid)
+    if rollout:
+        result["last_activity"] = datetime.fromtimestamp(rollout[2], timezone.utc)
+        overload, limit = _scan_rollout(rollout[0], sid, now)
+        result["dead_turn"] = limit
     if status != "idle":
         result["why"] = ("Codex thread is active" if status == "active" else
                          "notLoaded does not exclude another rollout writer; resume disabled" if status == "notLoaded" else
@@ -129,7 +167,7 @@ def state(stage: str, rec: dict, now: datetime) -> dict:
     else:
         result["transport"] = "codex-queue"
         result["why"] = "confirmed app hub is idle; queue starts a turn on Codex 0.160.0"
-        result["dead_turn"] = retryable_turn(rollout[0], sid, now)
+        result["dead_turn"] = limit or overload
     return result
 
 
@@ -140,6 +178,8 @@ def wake_guard(stage: str, rec: dict, now: datetime) -> str:
         return "hub registry changed or was retired; wake cancelled"
     if current.get("engine") != "codex" or current.get("host") != "codex-app":
         return "current hub has no confirmed app provenance"
+    if hc.stage_closed(stage):
+        return "stage is closed"
     marker = hc.root() / stage / "do-not-wake.json"
     if marker.exists():
         try:
@@ -174,12 +214,18 @@ def wake(stage: str, rec: dict, text: str, dry_run: bool, expected_error=None, *
 def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error=None, *, wd, tick) -> dict:
     """Recheck liveness and host immediately before a same-thread queue; no fallback."""
     codex_rollouts.INDEX.checked = None  # a resumed thread may have a newer rollout
-    current = state(stage, rec, datetime.now(timezone.utc))
+    current = state(stage, rec, wd.clock(), clock=wd.clock)
+    now = wd.clock()
     if current["busy"] is not False or current["transport"] != "codex-queue":
         return {"ok": False, "how": "notify", "detail": current["why"]}
-    if expected_error is not None and current["dead_turn"] != expected_error:
+    error = current["dead_turn"]
+    if error and error.get("quota"):
+        hold = error["hold_until"]
+        if hold is None or now < hold or error != expected_error:
+            return {"ok": False, "how": "notify", "detail": "current quota failure is held or has changed"}
+    if expected_error is not None and error != expected_error:
         return {"ok": False, "how": "notify", "detail": "failed turn was superseded; retry cancelled"}
-    why = wake_guard(stage, rec, datetime.now(timezone.utc))
+    why = wake_guard(stage, rec, now)
     if why:
         return {"ok": False, "how": "notify", "detail": why}
     sid = _session(rec)
@@ -187,7 +233,8 @@ def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error
     # Keep even a refusing caller current: the enclosing tick saves it again.
     if "uuid_receipts" in fresh:
         tick.state["uuid_receipts"] = fresh["uuid_receipts"]
-    why = receipts.guard(wd, fresh, sid, tick.now, stage=stage)
+    quota = error if error and error.get("quota") else None
+    why = receipts.guard(wd, fresh, sid, tick.now, stage=stage, quota=quota)
     if why:
         return {"ok": False, "how": "notify", "detail": why}
     claimed = None
@@ -196,7 +243,13 @@ def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error
         how = shlex.join([*argv[:3], sid[:8], *argv[4:]])
         if dry_run:
             return {"ok": True, "how": how, "detail": "dry run; no message queued"}
-        claimed = receipts.cli_claim(wd, tick, sid)
+        claimed = receipts.cli_claim(wd, tick, sid, quota_turn=quota["turn_id"] if quota else None)
+        if quota:
+            hub_state = tick.state["stages"].get(stage, {}).get("hub") or {}
+            episode = hub_state.get("episode")
+            if episode and episode.get("quota_at") == quota["turn_id"]:
+                episode.update(quota_dispatched=True, result="pending")
+                wd.save_state(tick.state)
         proc = subprocess.run(argv, cwd=rec.get("cwd") or None, env=hc.child_env(),
                               capture_output=True, text=True, errors="replace", timeout=20)
     except subprocess.TimeoutExpired:
@@ -206,7 +259,7 @@ def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error
                 "detail": f"queue failed: {type(exc).__name__}"}
     # A signal or generic nonzero exit can follow delivery. Only the CLI's
     # accepted-success outcome proves this uncertain receipt can be closed.
-    if proc.returncode == 0:
+    if proc.returncode == 0 and not quota:
         receipts.cli_finish(wd, tick, claimed)
     output = (proc.stderr if proc.returncode else proc.stdout).strip().splitlines()
     detail = output[0][:500] if output else f"queue exit {proc.returncode}"

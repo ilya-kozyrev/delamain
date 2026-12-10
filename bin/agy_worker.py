@@ -227,6 +227,14 @@ class Normalizer:
         return []
 
 
+def quota_error(error):
+    if not isinstance(error, dict):
+        return error if isinstance(error, str) else "", None
+    message = error.get("message") or error.get("detail") or ""
+    code = error.get("status") or error.get("code") or ""
+    return f"{code}: {message}".strip(": "), error.get("reset_time")
+
+
 def normalize(ev):
     kind = ev.get("event")
     data = ev.get(kind) if isinstance(kind, str) else None
@@ -239,11 +247,13 @@ def normalize(ev):
     if kind == "result":
         failed = data.get("status") != "SUCCESS"
         error = data.get("error")
-        if isinstance(error, dict):
-            error = error.get("message")
+        message, reset = quota_error(error)
         return [dict(common, type="result", subtype="error" if failed else "success", is_error=failed,
-                     result=(error if failed and isinstance(error, str) else data.get("response")) or "",
+                     result=(message if failed else data.get("response")) or "", quota_reset=reset,
                      session_id=data.get("conversation_id"), num_turns=data.get("num_turns"), agy_usage=data.get("usage"))]
+    if kind == "error":
+        message, reset = quota_error(data.get("error") or data)
+        return [dict(common, type="error", message=message, quota_reset=reset)]
     if kind != "step_update":
         return []
     state, step = data.get("state"), data.get("step_type")

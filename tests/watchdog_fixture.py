@@ -6,7 +6,7 @@ counted from it, so a test that injects the watchdog's clock (AGENT_HUB_WATCHDOG
 
   jline STAGE MINUTES "[tag] text"        append `- HH:MM [tag] text` to the journal of that day, stamped MINUTES ago
   transcript SID MINUTES ok|error|error-user [ERROR [TEXT]]   a Claude transcript whose last turn record is a normal
-                                          answer, an API error (`rate_limit`/"API Error" unless ERROR/TEXT are given), or an
+                                          answer, an API error (`overloaded`/"API Error" unless ERROR/TEXT are given), or an
                                           API error followed by a user record; file mtime MINUTES ago
   job SID CWD                             ~/.claude/jobs/<sid8>/state.json (the daemon's saved options of a bg session)
   rows FILE [ID SID KIND STATUS CWD [PID]] the rows `claude agents --json` prints (none when only FILE is given); the pid
@@ -67,7 +67,7 @@ def main(argv: list) -> int:
             fh.write(f"- {t:%H:%M} {text}\n")
     elif cmd == "transcript":
         sid, minutes, last, *err = args
-        err_kind, err_text = (err + ["rate_limit", "API Error"][len(err):])[:2]
+        err_kind, err_text = (err + ["overloaded", "API Error"][len(err):])[:2]
         path = claude_home() / "projects" / "p" / f"{sid}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         base = {"isSidechain": False, "cwd": os.environ.get("FX_CWD", "/tmp"), "sessionId": sid}

@@ -12,6 +12,7 @@ import sys
 from uuid import UUID, uuid4
 
 import codex_rollouts
+import quota_reset
 import hubcore as hc
 
 
@@ -32,12 +33,23 @@ def recipient_activity(path, sid, since, now):
         if not data.endswith(b"\n"):
             return False
         events = [json.loads(line) for line in data.splitlines()]
+        # A turn that ends in a quota refusal is not a delivered wake.
+        # Keep other started turns as progress, including a turn still running.
+        refused = set()
+        for ev in events:
+            payload = ev.get("payload")
+            if ev.get("type") == "event_msg" and isinstance(payload, dict) and payload.get("type") == "task_complete":
+                error = payload.get("error")
+                if isinstance(error, dict) and (error.get("codex_error_info") in ("usage_limit_exceeded", "rate_limit_exceeded")
+                                               or quota_reset.is_limit_text(error.get("message"))):
+                    refused.add(payload.get("turn_id"))
         for ev in events:
             payload = ev.get("payload")
             if ev.get("type") != "event_msg" or not isinstance(payload, dict) or payload.get("type") != "task_started":
                 continue
-            at = codex_rollouts.epoch(ev.get("timestamp")); started = payload.get("started_at")
-            if (type(started) is int and at is not None and isinstance(payload.get("turn_id"), str) and payload["turn_id"]
+            at = codex_rollouts.epoch(ev.get("timestamp"))
+            started, turn = payload.get("started_at"), payload.get("turn_id")
+            if (type(started) is int and at is not None and isinstance(turn, str) and turn and turn not in refused
                     and started >= max(birth, since.timestamp())
                     and since.timestamp() < at <= now.timestamp() and started <= at):
                 return True
@@ -69,7 +81,7 @@ def remember(state, episode):
     ledger[episode["session"].lower()] = dict(episode)
 
 
-def guard(wd, state, sid, now, *, stage=None, native=False):
+def guard(wd, state, sid, now, *, stage=None, native=False, quota=None):
     """Unknown outcomes survive actor changes, backoff and new work until own-turn progress."""
     ledger = state.get("uuid_receipts", {})
     if not isinstance(ledger, dict):
@@ -101,6 +113,10 @@ def guard(wd, state, sid, now, *, stage=None, native=False):
             return "UUID receipt outcome is malformed; wake cancelled"
         acted = wd.parse_ts(ep.get("acted_at"))
         progressed = recipient_activity(rollout[0] if rollout else None, sid, acted, now)
+        if quota and ep.get("quota_turn") == quota["turn_id"] and result != "completed-skip":
+            return "this quota failure already has a recovery attempt"
+        if quota and acted and quota["at"] > acted:
+            continue  # the refused wake can be retried only after the new limit ends
         if result == "unknown" and not progressed:
             return "the UUID has unknown delivery with no verified recipient turn progress"
         if progressed or result == "completed-skip":
@@ -116,11 +132,13 @@ def guard(wd, state, sid, now, *, stage=None, native=False):
     return ""
 
 
-def cli_claim(wd, tick, sid):
+def cli_claim(wd, tick, sid, *, quota_turn=None):
     token = uuid4().hex
     claimed_at = wd.clock()  # the tick may have spent time observing other stages/RPCs
     ep = {"session": sid, "attempt": token, "result": "unknown",
           "acted_at": wd.iso(claimed_at), "next_try_at": wd.iso(claimed_at + tick.wake_after)}
+    if quota_turn:
+        ep["quota_turn"] = quota_turn
     remember(tick.state, ep)
     wd.save_state(tick.state)  # persist before queue: interruption or timeout keeps the UUID fenced
     return ep

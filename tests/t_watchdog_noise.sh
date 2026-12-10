@@ -1,7 +1,7 @@
 #!/bin/bash
 # The watchdog does not hit a wall and does not repeat itself (w1121 audit § 7 items 1 and 3):
 # 1. a hub whose last turn hit the usage limit is not woken (nor the owner notified) before the reset its error names + 5 min,
-#    and is woken once after it; a usage limit that names no reset keeps the old backoff
+#    and is woken once after it; a usage limit that names no reset stays paused
 # 2. an account-level error (verification_required, …) is never woken; the owner is notified once per episode
 # 3. "wake failed" reaches the owner once per episode (resume exits 1; resume ok but no activity), the log keeps every attempt
 # 4. a Desktop hub that cannot be woken: notified on the first attempt, then only when more lines wait, at most every 4 h
@@ -44,11 +44,12 @@ L1=$(U 1); bhub slim $L1; FX transcript $L1 16 error rate_limit "You've hit your
 for m in 0 15 30 45 60 64; do tick slim $m; done
 check "$(resumed)" 0 "limit: no wake before the reset + 5 min (ticks at +0…+64, reset at +60)"
 check "$(count slim < "$R/notify.log")" 0 "limit: …and no notification before it"
-check "$(J slim | count 'woke\|failed')" 0 "limit: …and no wake record in the journal"
+check "$(J slim | count '\] woke\|\] wake of')" 0 "limit: …and no wake record in the journal"
+check "$(J slim | count 'paused on usage limit')" 1 "limit: …one pause record in the journal"
 tick slim 66; check "$(resumed)" 1 "limit: one wake after the reset + 5 min"
 tick slim 72; check "$(count 'slim — wake failed' < "$R/notify.log")" 1 "limit: a wake after the reset that shows no activity is reported failed (review #186)"
 L2=$(U 2); bhub slim2 $L2; FX transcript $L2 16 error rate_limit "You've hit your 5-hour limit"
-: > "$R/claude.log"; tick slim2 0; check "$(resumed)" 1 "limit control: a usage limit that names no reset is woken as before"
+: > "$R/claude.log"; tick slim2 0; check "$(resumed)" 0 "limit control: a usage limit that names no reset stays paused"
 python3 - "$B" <<'PY'
 import datetime as dt, importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("wd", f"{sys.argv[1]}/watchdog")

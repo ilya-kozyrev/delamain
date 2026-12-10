@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Continue after a usage limit resets.** Watchdog records the pause and resumes registered Claude
+  background hubs, eligible Codex app threads, and headless Claude, Codex and agy runs in their existing
+  sessions after a known reset. It leaves cancelled tasks and retired roles alone. A quota-held executor
+  keeps its unread inbox until it can resume. Claude Desktop and terminal hubs get a quota-specific notification.
+  The watchdog also rediscovers the bundled Claude CLI after a Desktop update.
+
 - **Gemini executors through Antigravity CLI.** Launch Neon, Hydrogen or Carbon with `agent spawn --engine agy`,
   see the worker in `agent status` and `agent-top`, and resume its saved conversation with `agent send`.
   Launch requires agy 1.5.27 or newer and checks the model catalog and both outcomes of its shell hook.

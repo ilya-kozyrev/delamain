@@ -23,7 +23,9 @@ open a private pipe, or run `exec resume`.
    as needed. An old REVIEWED followed by the final merge and completed latest owner request is not unfinished work.
    A DONE/MERGED word alone does not close a multi-item stage. Follow the current request and timestamped work;
    a different MR number or an older final response does not prove that this hub is asleep or its work is complete.
-   For R4 require the same final typed overload, no later user/turn boundary, and genuine unfinished work. Completed stages get no nudge merely to refresh host provenance.
+   For R4 require the same final error, either a typed overload or a quota failure whose verified reset has passed.
+   Require genuine unfinished work and check for a later user or turn boundary. The local plan and claim enforce the
+   quota hold. Completed stages get no nudge merely to refresh host provenance.
 4. If idle/actionability are established, immediately run:
 
    ```sh
@@ -50,8 +52,8 @@ open a private pipe, or run `exec resume`.
    Use `sent` for explicit acceptance, `failed` for explicit no-delivery rejection, `unknown` for an ambiguous
    result/timeout, or `completed-skip` for verified stale completed work without any send. A lost or unknown receipt
    holds the UUID across stages and actor replacement in a shared native/CLI receipt ledger until a new own turn
-   proves recipient activity; new journal work, expired backoff, file touches or re-registration alone do not release
-   it. The standalone CLI tick checks the same guard before queueing and also persists an unknown receipt before
+   proves recipient activity. New journal work, expired backoff, file touches and re-registration leave the receipt
+   in force. A newer final quota refusal can authorize a separate recovery only when its own verified reset passes. The standalone CLI tick checks the same guard before queueing and also persists an unknown receipt before
    queue; an unresolved CLI outcome blocks native claims.
    An unacknowledged original receipt can still record a verified delivery outcome. Never call a second transport.
    Ack may refuse if the hub was retired/replaced, quieted or entered a pending handoff; report that receipt outcome
