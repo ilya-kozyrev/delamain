@@ -14,9 +14,9 @@ import autopilot
 import codex_rollouts
 import engines
 import hubcore as hc
+import quota_reset
 import watchdog_codex as wc
 import watchdog_receipts as receipts
-import quota_reset
 
 
 def fingerprint(value):
@@ -63,7 +63,8 @@ def candidate(wd, tick, stage):
             return None, "automatic quota recovery is disabled"
     error = (limit_ev or wc.retryable_turn(rollout[0], sid, tick.now)
              if rollout and wd.flag("AGENT_HUB_WATCHDOG_API_ERROR") else None)
-    dead = (error["at"], error["error"]) if error and tick.now - error["at"] >= tick.wake_after else None
+    dead = ((error["at"], error["error"])
+            if error and (limit_ev or tick.now - error["at"] >= tick.wake_after) else None)
     if not (lines or night or dead):
         return None, "no aged unconsumed work or eligible final error"
     if last is None or tick.now - last < tick.wake_after:

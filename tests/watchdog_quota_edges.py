@@ -48,21 +48,24 @@ def codex_checks(wd, rollout):
         "primary": {"used_percent": 100, "resets_at": RESET.timestamp()},
         "secondary": {"used_percent": 99, "resets_at": (RESET + dt.timedelta(days=1)).timestamp()},
     })
-    write_rollout(rollout, start(START, "own"), event(START, "error"), weights,
-                  finish(FAILED, START, "own", bare_time))
-    error = codex.limit_turn(rollout, SID, NOW)
-    assert error["hold_until"] == RESET + quota.LIMIT_SLACK, error
-    # A quota refusal between R3 planning and the final idle check cancels
-    # that dispatch even when the previous decision had no expected R4 error.
+    def commit_error_during_probe(*_):
+        write_rollout(rollout, start(START, "own"), event(START, "error"), weights,
+                      finish(FAILED, START, "own", bare_time))
+        return "idle"
+
+    # The refusal appears after R3 planning, during the final runtime check.
+    write_rollout(rollout, start(START, "own"))
     stage = "codex-edges"
     rec = {"session": SID, "engine": "codex", "host": "codex-app"}
     with patch.object(codex.codex_rollouts.INDEX, "session", return_value=(rollout, None, FAILED.timestamp())), (
-        patch.object(codex.codex_sessions, "runtime_status", return_value="idle")
+        patch.object(codex.codex_sessions, "runtime_status", side_effect=commit_error_during_probe)
     ), patch.object(wd, "clock", return_value=NOW), patch.object(codex.subprocess, "run") as queue:
         tick = wd.Tick(True, True)
         res = codex._wake_locked(stage, rec, "fixture", True, wd=wd, tick=tick)
         assert not res["ok"] and "current quota failure" in res["detail"], res
         queue.assert_not_called()
+        error = codex.limit_turn(rollout, SID, NOW)
+        assert error["hold_until"] == RESET + quota.LIMIT_SLACK, error
         assert not receipts.recipient_activity(rollout, SID, START - dt.timedelta(seconds=1), NOW)
         unknown = {"session": SID, "result": "unknown", "acted_at": (START - dt.timedelta(seconds=1)).isoformat()}
         ledger = {"stages": {}, "uuid_receipts": {SID: unknown}}

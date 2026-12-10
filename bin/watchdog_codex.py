@@ -140,14 +140,15 @@ def state(stage: str, rec: dict, now: datetime) -> dict:
     sid = _session(rec)
     if sid is None:
         return result
+    status = codex_sessions.runtime_status(sid, rec.get("cwd"))
+    status = status if isinstance(status, str) else None
+    result["busy"] = {"active": True, "idle": False}.get(status)
+    # A quota refusal can finish while the runtime probe is in flight.
     rollout = codex_rollouts.INDEX.session(sid)
     if rollout:
         result["last_activity"] = datetime.fromtimestamp(rollout[2], timezone.utc)
         overload, limit = _scan_rollout(rollout[0], sid, now)
         result["dead_turn"] = limit
-    status = codex_sessions.runtime_status(sid, rec.get("cwd"))
-    status = status if isinstance(status, str) else None
-    result["busy"] = {"active": True, "idle": False}.get(status)
     if status != "idle":
         result["why"] = ("Codex thread is active" if status == "active" else
                          "notLoaded does not exclude another rollout writer; resume disabled" if status == "notLoaded" else

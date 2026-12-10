@@ -236,7 +236,7 @@ for stg, s_id, host in (("scx", sid, "codex-app"), ("scxterm", term_sid, "codex-
         "session": s_id, "cli_session_id": s_id, "engine": "codex", "host": host, "kind": "cli",
         "tag": "hub-1", "set_at": dt.datetime(2026, 12, 9, 14, 0, 0, tzinfo=tz).isoformat(), "cwd": cwd}}, "retired": []})
     j = hc.journal_path(stg, err_t.date()); j.parent.mkdir(parents=True, exist_ok=True)
-    j.write_text("- 16:35 [exec-1] DONE pending line while quota closed\n")
+    j.write_text("- 16:35 [exec-1] DONE pending line while quota closed\n" if host == "codex-app" else "")
     rollout = open(f"{cx}/sessions/rollout-{stg}.jsonl", "w")
     events = [
         {"type": "session_meta", "timestamp": "2026-12-09T11:00:00Z", "payload": {"id": s_id, "source": "vscode"}},
@@ -328,8 +328,12 @@ with open("cl_calls.jsonl", "a") as f:
     f.write(json.dumps({"resume": resume, "sid": sid, "prompt": prompt}) + "\n")
 print(json.dumps({"type": "system", "subtype": "init", "session_id": sid, "model": "claude-sonnet-5-5"}), flush=True)
 if not resume:
-    if os.environ.get("TEST_PAUSE"):
-        time.sleep(2)
+    if ready := os.environ.get("TEST_PAUSE"):
+        deadline = time.monotonic() + 20
+        while not os.path.exists(ready) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if not os.path.exists(ready):
+            sys.exit("fixture inbox message was not queued")
     if os.environ.get("TEST_STRUCTURED"):
         reset = dt.datetime.fromisoformat(os.environ["TEST_RESET"])
         print(json.dumps({"type": "rate_limit_event", "rate_limit_info": {
@@ -410,8 +414,8 @@ printf '{"sessionId":"%s","cliSessionId":"%s","title":"Desk2","isArchived":false
 export CLAUDE_BIN="$CL_AG" CODEX_BIN="$CX_AG" AGENT_HUB_AGY_BIN="$AGY_AG"
 (
   cd "$AG_CWD"
-  TEST_PAUSE=1 TEST_STRUCTURED=1 "$B/agent" spawn --stage sag --role cl-w --cwd "$AG_CWD" --engine claude --model sonnet --brief "$AG_CWD/b.md" > "$R/sp-cl.out" 2>&1
-  "$B/agent" send --stage sag cl-w "queued before refusal" > "$R/queue.out"
+  TEST_PAUSE="$R/queued-inbox" TEST_STRUCTURED=1 "$B/agent" spawn --stage sag --role cl-w --cwd "$AG_CWD" --engine claude --model sonnet --brief "$AG_CWD/b.md" > "$R/sp-cl.out" 2>&1
+  "$B/agent" send --stage sag cl-w "queued before refusal" > "$R/queue.out" && touch "$R/queued-inbox"
   "$B/agent" spawn --stage sag --role cx-w --cwd "$AG_CWD" --engine codex --sandbox danger-full-access --brief "$AG_CWD/b.md" > "$R/sp-cx.out" 2>&1 || true
   "$B/agent" spawn --stage sag --role agy-w --cwd "$AG_CWD" --engine agy --model gemini-4-hydrogen-low --reason "test agy" --brief "$AG_CWD/b.md" > "$R/sp-agy.out" 2>&1 || true
   "$B/agent" spawn --stage sag --role stopped-w --cwd "$AG_CWD" --engine claude --model sonnet --brief "$AG_CWD/b.md" > "$R/sp-st.out" 2>&1 || true

@@ -1635,7 +1635,8 @@ def recovery_guard(stage, meta, expected, now):
         run = meta["runs"][-1]
         reset = quota_reset.parse_iso((run.get("limit_exit") or {}).get("reset_at"))
         now_utc = now.astimezone(hc.dt.timezone.utc)
-        if reset is None or not reset + quota_reset.LIMIT_SLACK <= now_utc <= reset + quota_reset.LIMIT_SLACK + quota_reset.RECOVERY_WINDOW:
+        eligible_at = reset + quota_reset.LIMIT_SLACK if reset else None
+        if eligible_at is None or not eligible_at <= now_utc <= eligible_at + quota_reset.RECOVERY_WINDOW:
             raise hc.Failure("quota recovery is outside the verified reset window")
         if run.get("quota_attempt"):
             raise hc.Failure("quota recovery already attempted")
