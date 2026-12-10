@@ -28,7 +28,9 @@ wait. The model is `--model`, else the setting `AGENT_HUB_AGY_REVIEW_MODEL`, els
 **Cost and quota.** Measured with Gemini 4 Argon, October 2026 (agy no longer offers it as a model of its own): one
 review of a real change cost 6–13 % of the Google AI Pro weekly Argon quota and took 6–12 minutes. The current default,
 `gemini-4-neon-high` (measured 2026-12-01, two reviews, one run each): 1.7–2.4 % of the Gemini weekly quota and 7–8 % of
-the 5-hour window per review, 7–8.5 minutes; Neon, Carbon and Hydrogen share that group. A review draws on the weekly
+the 5-hour window per review, 7–8.5 minutes; Neon, Carbon and Hydrogen share that group. Carbon is not recommended
+as a reviewer: about the same findings as Neon High for several times the quota
+(`docs/reviewers.md`, *Gemini models as reviewers*). A review draws on the weekly
 quota of its model's group (`agy-review limits` shows what is left; `--min-left PCT` or `AGENT_HUB_AGY_REVIEW_MIN_LEFT`
 moves the floor of 20 %). The config entry marks the reviewer `"second": true`, so the hub asks for it only when a miss
 would be costly. In a trial on two real merge requests (October 2026) Argon and Codex found about as many real defects,

@@ -344,6 +344,22 @@ current default, `gemini-4-neon-high` (measured 2026-12-01, two reviews, one run
 quota and 7–8 % of the 5-hour window per review, 7–8.5 minutes; Neon, Carbon and Hydrogen share that group. Keep it a
 second opinion for changes where a miss is expensive, not a review of every change.
 
+### Gemini models as reviewers
+
+Measured on two real merge requests with 14 known defects between them, one run per merge request (Neon and Hydrogen
+2026-12-01, Carbon 2026-12-09). Cost is at list prices from a price aggregator, not a bill.
+
+| Model | Known defects found, of 14 | Cost per review | Gemini quota per review: week, 5-hour window |
+|---|---|---|---|
+| Gemini 4 Carbon, medium | 11 | ~$4.7 | ~10 %, ~38 % |
+| Gemini 4 Neon, high (default) | 10.5 | ~$2.5 | 1.7–2.4 %, 7–8 % |
+| Gemini 4 Carbon, low | 10 | ~$4.5 | 8–14 %, 28–59 % |
+| Gemini 4 Hydrogen, high | 8.5 | ~$1.25 | ~1 %, not recorded here |
+
+**Carbon works in agy but is not recommended as a reviewer**: at medium it found half a defect more than Neon High for
+about twice the price and four to five times the quota, which leaves room for two reviews per 5-hour window. Low effort
+is not cheaper: on the larger merge request it took 14 % of the week and 59 % of the window. Neon High stays the default.
+
 ## Structured outcome evidence
 
 Reviewer start lines pass `--task-kind review --task-class judgement` and record a valid `--for` identifier as
