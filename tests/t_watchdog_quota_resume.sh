@@ -71,7 +71,8 @@ tz = dt.timezone(dt.timedelta(hours=3))
 # Same-minute clock skew must NOT wrap +24h
 at = dt.datetime(2026, 12, 9, 18, 50, 15, tzinfo=tz)
 r = qr.parse_reset_time(at, "You've hit your 5-hour limit · resets 6:50pm (Europe/Moscow)", tz)
-assert r is not None and r.date() == dt.date(2026, 12, 9) and r.hour == 18 and r.minute == 50, r
+r = r.astimezone(tz)
+assert r.date() == dt.date(2026, 12, 9) and r.hour == 18 and r.minute == 50, r
 # Relative duration for agy/Gemini
 at2 = dt.datetime(2026, 12, 9, 16, 30, 0, tzinfo=tz)
 r2 = qr.parse_reset_time(at2, "You have exhausted your capacity on this model. Your quota will reset after 2h20m.", tz)
@@ -132,7 +133,7 @@ PY
 check $? 0 "claude-bg post-reset resumed the same session id"
 AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T19:24:00+03:00" "$B/watchdog" run --stage sbg > "$R/bg3.out"
 check "$(FX claude-calls "$R/claude.log" | grep -c '^resume ')" 1 "same Claude quota episode stays dispatched across ticks"
-check "$(grep -c 'paused on usage limit' "$R/sbg/coordinator/work/journal-2026-12-09.md")" 1 "one dated quota pause in the stage journal"
+check "$(grep -c 'paused on usage limit' "$(journal sbg)")" 1 "one dated quota pause in the stage journal"
 
 # Desktop hub: held before 18:55, notify-only after 18:55
 DSK_LOCAL=local_22222222-2222-4222-8222-222222222222
@@ -239,7 +240,10 @@ check "$(wc -l < "$R/notify.log" | tr -d ' ')" 0 "Codex hubs send zero notificat
 
 # After reset (18:59 MSK): codex-app queues same thread; terminal Codex only notifies; fresh codex-app also yields native-plan R4 candidate when no lines wait
 AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T18:59:00+03:00" "$B/watchdog" run --stage scx > "$R/cx2.out" 2>&1
-grep -q "woke hub-1 (.*queue --thread aaaaaaaa" "$R/cx2.out"; check $? 0 "codex-app wakes via codex queue after reset"
+if ! grep -q "woke hub-1 (.*queue --thread aaaaaaaa" "$R/cx2.out"; then
+  cat "$R/cx2.out"
+  check 1 0 "codex-app wakes via codex queue after reset"
+fi
 python3 - "$CX_DIR/calls.jsonl" "$CX_SID" <<'PY'
 import json, sys
 calls = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
@@ -275,6 +279,8 @@ cat > "$CL_AG" <<'PY'
 #!/usr/bin/env python3
 import datetime as dt, json, os, sys, time
 argv = sys.argv[1:]
+if argv == ["agents", "--json"]:
+    print("[]"); sys.exit(0)
 if argv == ["--version"]:
     print("2.1.337 (Claude Code)"); sys.exit(0)
 def opt(n): return argv[argv.index(n) + 1] if n in argv else None
