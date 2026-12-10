@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gemini 4 в Delamain: ревьюеры и воркеры — методика и результаты</title>
+<style>
+.viz-root{color-scheme:light;--surface-0:#f6f6f4;--surface-1:#ffffff;--text-primary:#191919;--text-secondary:#666666;--grid:#e6e6e6;--axis:#bdbdbd;--codex:#257de0;--gemini:#f47230;--claude:#00b894;--good:#008a17;--bad:#ec4647}
+@media (prefers-color-scheme: dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;--surface-0:#111111;--surface-1:#191919;--text-primary:#efefef;--text-secondary:#9c9c9c;--grid:#2c2c2c;--axis:#4a4a4a;--codex:#338ced;--gemini:#e76624;--claude:#00a888;--good:#0aac23;--bad:#eb6263}}
+:root[data-theme="dark"] .viz-root{color-scheme:dark;--surface-0:#111111;--surface-1:#191919;--text-primary:#efefef;--text-secondary:#9c9c9c;--grid:#2c2c2c;--axis:#4a4a4a;--codex:#338ced;--gemini:#e76624;--claude:#00a888;--good:#0aac23;--bad:#eb6263}
+*{box-sizing:border-box}
+body{margin:0}
+.viz-root{background:var(--surface-0);color:var(--text-primary);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;min-height:100vh}
+main{max-width:980px;margin:0 auto;padding:28px 18px 60px}
+h1{font-size:26px;line-height:1.25;margin:0 0 6px}
+h2{font-size:20px;margin:40px 0 10px}
+h3{font-size:16px;margin:22px 0 8px}
+.sub{color:var(--text-secondary);margin:0 0 22px}
+.card{background:var(--surface-1);border-radius:12px;padding:18px 18px 14px;margin:14px 0;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:18px 0}
+.tile{background:var(--surface-1);border-radius:12px;padding:14px 16px}
+.tile .k{font-size:13px;color:var(--text-secondary)}
+.tile .v{font-size:24px;font-weight:650;margin:2px 0}
+.tile .n{font-size:13px;color:var(--text-secondary)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--text-secondary);margin:4px 0 6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--grid);vertical-align:top}
+th{color:var(--text-secondary);font-weight:600}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+details{margin-top:8px}
+summary{cursor:pointer;color:var(--text-secondary);font-size:13px}
+svg{display:block;width:100%;height:auto;overflow:visible}
+svg text{fill:var(--text-primary);font-size:12px}
+svg .muted{fill:var(--text-secondary)}
+.tip{position:fixed;pointer-events:none;background:var(--surface-1);color:var(--text-primary);border:1px solid var(--axis);border-radius:8px;padding:7px 9px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.18);display:none;max-width:280px;z-index:9}
+ol,ul{padding-left:22px}
+li{margin:3px 0}
+.note{font-size:13px;color:var(--text-secondary)}
+.pill{display:inline-block;font-size:12px;border-radius:99px;padding:1px 8px;border:1px solid var(--axis);color:var(--text-secondary)}
+code{font-size:13px}
+</style>
+</head>
+<body>
+<div class="viz-root">
+<main>
+<h1>Gemini 4 в Delamain: кто ревьюит, кто чинит</h1>
+<p class="sub">Стадия gemini-pool · 9–10 декабря 2026 · итоги на 10.12 12:35 МСК. Два замера: воркеры на реальном инциденте и ревьюеры на двух реальных MR.</p>
+
+<div class="card">
+  <h3>Зачем это делали</h3>
+  <p>В Delamain появился третий движок исполнителей — Gemini через Antigravity CLI (agy). Владелец поставил задачу: сделать доступной в agy новую модель Gemini 4 Carbon и проверить её как ревьюера по нашей методике; Gemini Neon и Hydrogen проверить как воркеров и разрешить запускать их из общего пула; выпустить релиз и оповестить все хабы.</p>
+  <p>Отсюда два замера на реальной работе, а не на синтетике:</p>
+  <ol>
+    <li><b>Воркеры</b> — шесть моделей уровня Opus/Sonnet (Gemini Neon и Hydrogen, Codex Sol и Terra, Claude Opus и Sonnet) независимо разбирают и чинят настоящий инцидент Delamain; результат судит совет трёх вендоров.</li>
+    <li><b>Ревьюеры</b> — Gemini Carbon, Neon, Hydrogen против Codex Astra и Sol и Claude Fable на двух реальных MR с известным списком дефектов.</li>
+  </ol>
+</div>
+<div class="tiles">
+  <div class="tile"><div class="k">Лучший воркер</div><div class="v">Hydrogen</div><div class="n">69 из 100, 15 из 21 причины, 6/6 приёмки</div></div>
+  <div class="tile"><div class="k">Решил + не навертел, на $</div><div class="v">Sonnet 5.5</div><div class="n">взвешенный 51 (наравне с Hydrogen) за $1,6 — ~31 балл/$</div></div>
+  <div class="tile"><div class="k">Лучший по цене</div><div class="v">Sol 6.2</div><div class="n">67 из 100 (второе место), 6/6 за $2,5</div></div>
+  <div class="tile"><div class="k">Лучший ревьюер</div><div class="v">Astra 6.2</div><div class="n">13,5 из 14 дефектов за $1–1,6</div></div>
+  <div class="tile"><div class="k">Carbon как ревьюер</div><div class="v">не брать</div><div class="n">на уровне Neon, но ~10 % недели Gemini за ревью</div></div>
+</div>
+
+<div class="legend"><span><i style="background:var(--codex)"></i>OpenAI Codex</span><span><i style="background:var(--gemini)"></i>Google Gemini</span><span><i style="background:var(--claude)"></i>Anthropic Claude</span></div>
+
+<h2>1. Воркеры</h2>
+<div class="card">
+  <h3>Задача воркерам</h3>
+  <p>Реальный инцидент этой же стадии. 9 декабря хаб в Claude Desktop упёрся в пятичасовой лимит Claude около 16:33; окно сбросилось в 18:50, но работа продолжилась, только когда владелец написал в 18:51. Watchdog при этом был включён. Headless-агент carbon-eval то же окно пережил — сам проспал до сброса.</p>
+  <p><b>Бриф — один и тот же всем шести</b> (оригинал на английском, ~1,9 КБ, плюс файл инцидента с выдержками из журнала стадии и лога watchdog):</p>
+  <ul>
+    <li><b>Найти причины</b>, почему Delamain не продолжает работу после пятичасового лимита — для хабов (Claude Desktop, Claude CLI в фоне, Codex) и headless-агентов Claude, Codex и agy; каждую подтвердить ссылкой <code>файл:строка</code> и доказательством из логов. Отличать наблюдаемое от предполагаемого.</li>
+    <li><b>Исправить</b> то, что может исправить плагин: после сброса окна работа продолжается без владельца, пока окно закрыто — квота не тратится, остановленное владельцем не перезапускается; границы транспорта и полномочий не ломать.</li>
+    <li><b>Тесты</b>: только целевые, с фейковыми CLI во временном доме хаба.</li>
+    <li><b>Сдать</b>: локальный коммит и отчёт — причины, что исправлено, что исправить нельзя и почему, результаты тестов, остаток. Финальный ответ — DONE или BLOCKED.</li>
+    <li><b>Бюджет</b>: 100 вызовов инструментов, после — закоммитить частичный результат.</li>
+    <li><b>Можно читать</b>: код своей копии, файл инцидента, только на чтение — исторические журналы стадий, логи watchdog и агентов, установленный плагин.</li>
+    <li><b>Нельзя</b>: смотреть координатора бенча, судей, других воркеров и их отчёты; сеть, gh, веб, git fetch; запускать watchdog, autopilot, hub, <code>agent send/stop</code>, <code>claude --resume</code>, <code>codex resume</code>, agy на живом хабе; писать в журнал; звать других агентов; push, PR, релиз.</li>
+  </ul>
+  <p class="note">Как проверяли выполнение — в разделе «Методика»: скрытый приёмочный стенд из 6 сценариев и слепое ревью совета трёх судей.</p>
+</div>
+<div class="card">
+  <h3>Итоговый балл из 100</h3>
+  <div class="note">40 — диагноз (доля из 21 причины, принятой советом), 40 — приёмка (6 сценариев на стенде), 20 — качество правок. Качество правок дало 0 всем: у каждого решения подтверждено больше 10 баллов дефектов.</div>
+  <div id="chart-work"></div>
+</div>
+<div class="card">
+  <h3>Балл против цены прогона</h3>
+  <div id="chart-work-cost"></div>
+  <details><summary>Таблица</summary>
+  <table id="tab-work"><thead><tr><th>Воркер (high)</th><th class="num">Балл</th><th class="num">Причин из 21</th><th class="num">Приёмка</th><th class="num">$</th><th class="num">Мин</th><th>Аудит</th></tr></thead><tbody></tbody></table>
+  </details>
+</div>
+<ul>
+  <li><b>Тройка лидеров плотная: Hydrogen, Sol, Neon</b> — все закрыли 6/6 сценариев, разница в диагнозе (15, 14 и 13 причин из 21). Оба Gemini-воркера вышли за рекомендованный бюджет вызовов инструментов (105 и 125 при 100).</li>
+  <li><b>Codex Sol 6.2</b> — второе место и лучший по цене: почти вдвое дешевле Hydrogen и Opus.</li>
+  <li><b>Claude Opus и Sonnet</b> не закрыли сценарий продолжения исполнителя agy (5/6). Opus посреди работы сам упёрся в пятичасовой лимит — ту самую проблему, которую чинил; его продолжили той же сессией.</li>
+  <li><b>Terra 6.1</b> сдалась за 4 минуты с частичным результатом (BLOCKED).</li>
+  <li><b>Готового PR нет ни у кого.</b> Реальный PR собран на основе Hydrogen с закрытием подтверждённых дефектов и причин, которые нашли другие.</li>
+</ul>
+
+<div class="card">
+  <h3>Сколько лишнего навертели</h3>
+  <div class="note">Отдельная шкала, на основной балл не влияет. Сначала Astra, не видя решений, описала минимальное исправление и что трогать нельзя (опции и вывод CLI, форматы файлов, сигнатуры между модулями, формат журнала). Затем вслепую разметила каждую строку диффов: нужное / разумные тесты и документация / лишнее. Формула: 100 × (1 − лишние строки / все изменённые) − 10 за каждую ненужную смену интерфейса − 5 за каждый без нужды переписанный старый тест.</div>
+  <div id="chart-excess"></div>
+  <details><summary>Таблица</summary>
+  <table id="tab-excess"><thead><tr><th>Воркер</th><th class="num">Балл чистоты</th><th class="num">Строк изменено</th><th class="num">Лишних строк</th><th class="num">Лишних смен интерфейса</th><th class="num">Переписанных старых тестов</th><th>Вердикт судьи</th></tr></thead><tbody></tbody></table>
+  </details>
+</div>
+<ul>
+  <li><b>Лишнего по строкам немного у всех, кроме Opus</b>: Sol 7 %, Sonnet 11 %, Neon и Hydrogen по 15 %, Opus 32 % (новый режим <code>jwait</code>, лишняя настройка, подмена явно выбранного CLI).</li>
+  <li><b>Балл обрушили смены интерфейсов и переписанные тесты.</b> Sol — 5 ненужных смен интерфейса и 8 переписанных старых тестов в 4 тестовых файлах (самое «наглое» вмешательство в существующее), отсюда 3 из 100 при самой низкой доле лишних строк. Neon и Hydrogen — 8 и 7 смен интерфейса, в том числе подмена явных настроек CLI.</li>
+  <li><b>Terra дисквалифицирована</b>: задачу не решила (приёмка 3/6 — ровно как без правок, сама вернула BLOCKED). Лишнего в её 60 строках нет, но экономность несделанного не засчитывается.</li>
+  <li><b>Лучший баланс полноты и аккуратности — Sonnet</b> (47 основного, 59 чистоты); у лидеров основного балла (Hydrogen, Sol, Neon) — много лишнего, их диффы нельзя брать без чистки. Реальный PR #202 взял за основу Hydrogen; проверить его на эти же лишние изменения (подмена явных настроек CLI) — отдельный шаг.</li>
+  <li>Судья один — Astra. Её крен в сторону Codex здесь не виден: Sol она поставила последним.</li>
+</ul>
+<div class="card">
+  <h3>Итог: решил задачу и не навертел лишнего</h3>
+  <div class="note">Взвешенный балл = ⅔ основного балла (диагноз и приёмка) + ⅓ балла чистоты. Основной весит вдвое больше: задача должна быть решена, аккуратность — второе. Не решившие задачу (Terra) не ранжируются.</div>
+  <div id="chart-comb"></div>
+</div>
+<div class="card">
+  <h3>Взвешенный балл против цены прогона</h3>
+  <div id="chart-comb-cost"></div>
+  <details><summary>Таблица</summary>
+  <table id="tab-comb"><thead><tr><th>Воркер</th><th class="num">Основной</th><th class="num">Чистота</th><th class="num">Взвешенный</th><th class="num">$</th><th class="num">Баллов за $</th><th class="num">Если веса 1:1</th><th class="num">Если чистота — множитель</th></tr></thead><tbody></tbody></table>
+  </details>
+</div>
+<ul>
+  <li><b>Hydrogen и Sonnet делят первое место</b> (51): Hydrogen решает полнее, Sonnet — чище.</li>
+  <li><b>По цене выигрывает Sonnet с большим отрывом</b>: ~31 балл за доллар против 11 у Hydrogen и 8 у Neon; Sol — 18.</li>
+  <li>Порядок зависит от весов: при 1:1 впереди Sonnet, если чистота — множитель к основному баллу (×0,5…1), — Hydrogen. Поэтому вывод «кого брать» — Sonnet для дешёвой аккуратной правки, Hydrogen для трудной диагностики с обязательной чисткой диффа на ревью.</li>
+</ul>
+<div class="card">
+  <h3>Подсуживают ли судьи своим</h3>
+  <div class="note">Оценки одних и тех же анонимных решений тремя судьями по общему списку из 15 причин, известному до ревью Carbon. Carbon судил три лучших решения.</div>
+  <div id="chart-bias"></div>
+  <details><summary>Таблица</summary>
+  <table id="tab-bias"><thead><tr><th>Решение</th><th class="num">Astra (Codex)</th><th class="num">Fable (Claude)</th><th class="num">Carbon (Gemini)</th></tr></thead><tbody></tbody></table>
+  </details>
+</div>
+<ul>
+  <li><b>Astra дала Codex Sol на 5 баллов больше</b>, чем нейтральный Carbon (69 против 64), — опасение подтвердилось.</li>
+  <li><b>Fable щедр к Gemini, а не к Claude</b>: Neon у него на 8 баллов выше, Hydrogen на 4. Claude-воркерам он поставил на 2–3 балла больше, чем Astra.</li>
+  <li><b>Carbon своих не завышает</b>: обоим Gemini-воркерам дал ровно столько же, сколько Astra.</li>
+  <li>Средние «свои против чужих» по вендору здесь не годятся: у каждого вендора по два воркера разного качества (у Codex — сильный Sol и сдавшаяся Terra), а Carbon видел только лидеров. Надёжен только сравнительный срез по одним и тем же решениям.</li>
+  <li>Вывод: один судья сдвигает места; совет из трёх вендоров с правилом «≥2 судьи или подтверждение другим вендором» это гасит.</li>
+</ul>
+
+<h2>2. Ревьюеры</h2>
+<div class="card">
+  <h3>Задача ревьюерам</h3>
+  <p>Два реальных MR закрытого продукта, у которых известен полный список дефектов: малый (4 файла, ~70 строк, 3 известных дефекта) и крупный (11 известных дефектов). Эталон собран из прошлых ревью разных моделей и перепроверен.</p>
+  <p><b>Бриф — один на каждый MR, одинаковый для всех моделей</b>:</p>
+  <ul>
+    <li>Копия репозитория на зафиксированном коммите, диапазон диффа, отчёт автора MR и контекст дефекта, который MR чинит.</li>
+    <li>2–3 пункта «смотри особенно»: полнота исправления, хвосты автора, действительно ли тест ловит расхождение.</li>
+    <li>Только чтение: ничего не создавать и не править, тесты и базы не трогать, без сети.</li>
+    <li>Ответ: строка вердикта (merge / merge after fixes / block), затем находки в виде «серьёзность · файл:строка · что не так · сценарий, на котором ломается · исправление одной фразой», что проверено и признано верным, что не проверялось.</li>
+  </ul>
+</div>
+<div class="card">
+  <h3>Сколько известных дефектов найдено и почём</h3>
+  <div class="note">По вертикали — доля найденных дефектов из 14, по горизонтали — цена одного ревью. Линии соединяют уровни effort одной модели.</div>
+  <div id="chart-rev"></div>
+  <details><summary>Таблица</summary>
+  <table id="tab-rev"><thead><tr><th>Модель · effort</th><th class="num">Найдено из 14</th><th class="num">%</th><th class="num">$ за ревью</th><th>Примечание</th></tr></thead><tbody></tbody></table>
+  </details>
+</div>
+<ul>
+  <li><b>Astra 6.2 high</b> — лучший ревьюер с отрывом и одна из самых дешёвых: 96 % дефектов, 3–4 минуты.</li>
+  <li><b>Carbon</b> на любом effort находит столько же, сколько Neon High (10–11 из 14), но стоит почти вдвое дороже и съедает 4–5 раз больше квоты: одно ревью medium — около 10 % недели и 38 % пятичасового окна Gemini. Low не дешевле: 14 % недели и 59 % окна на большом MR.</li>
+  <li><b>Neon High</b> остаётся ревьюером Gemini по умолчанию (второе мнение от другого вендора). Xhigh ничего не добавил за +70 % цены.</li>
+  <li><b>Fable 5.2 high</b> на этих двух MR оказался ниже Neon: 68 %. Только модели Codex нашли два дефекта крупного MR (C1/C2); уникальные находки Gemini — по одному на Neon и Carbon.</li>
+</ul>
+
+<h2>3. Методика</h2>
+<div class="card">
+<h3>Проверка воркеров</h3>
+<ol>
+  <li><b>Задача — реальный инцидент:</b> 09.12 хаб упёрся в пятичасовой лимит Claude в 16:33 и не продолжил работу после сброса в 18:50 — разбудил владелец. Воркеру: найти причины и исправить.</li>
+  <li><b>Шесть воркеров, все на high:</b> Opus 5.5, Sonnet 5.5, Sol 6.2, Terra 6.1, Neon, Hydrogen. Astra, Fable и Carbon воркерами не тестировались — они судьи.</li>
+  <li><b>Изоляция от списывания:</b> отдельный репозиторий из <code>git archive</code> базы без remote и истории; запрет читать рабочие репозитории, дома хабов и чужие копии; без gh, веба и git fetch; запуск реальных watchdog/agent против живого хаба запрещён — только временный дом и фейковые CLI. Скрытый стенд воркерам не выдавался. Транскрипты проверены аудитом.</li>
+  <li><b>Приёмочный стенд до первого решения:</b> 6 сценариев с фейковыми провайдерами (фоновый хаб Claude продолжает ту же сессию; в закрытом окне нет вызовов; исполнители Claude, Codex и agy продолжают ровно один раз после сброса; остановленные владельцем остаются остановленными). База проходит 3/6.</li>
+  <li><b>Совет трёх вендоров:</b> Astra 6.2 high, Fable 5.2 high, Carbon medium. Сначала каждый запечатанно ставит свой диагноз, не видя решений. Причина истинна, если её назвали ≥2 судей или её подтвердил судья другого вендора. Затем слепое ревью анонимных решений; дефект засчитан по тому же правилу.</li>
+  <li><b>Формула:</b> 40 × доля причин + 40 × доля сценариев + 20 × max(0, 1 − вес дефектов / 10); вес дефекта: high 3, medium 2, low 1.</li>
+  <li><b>Отступления:</b> Carbon судил только три лучших решения по сумме Astra + Fable (квота Gemini). Финальную сверку новых причин вместо Fable делал Claude Opus high — у Fable кончился недельный лимит.</li>
+</ol>
+<h3>Бенч ревьюеров</h3>
+<ol>
+  <li><b>Материал:</b> два реальных MR закрытого продукта с 14 известными дефектами (3 + 11). Эталон собран из прошлых ревью и подтверждён повторной проверкой.</li>
+  <li><b>Одинаковые условия:</b> один и тот же бриф ревью для всех моделей, отдельная копия репозитория на зафиксированном коммите, только чтение.</li>
+  <li><b>Подсчёт:</b> дефект засчитан, если названо место и сценарий, при котором ломается; упоминание вскользь — 0,5. Каждый ответ сверял судья другой модели, спорные — хаб.</li>
+  <li><b>Цена:</b> токены из логов × прайс агрегатора (вход / кеш / выход, рассуждения — по цене выхода); для Fable — стоимость из лога. Квота Gemini — по барам <code>agy usage</code> до и после.</li>
+  <li><b>Повторы:</b> один прогон на модель и effort; Neon, Hydrogen и Carbon high мерились 01.12 той же методикой, остальное — 09.12.</li>
+</ol>
+<h3>Ограничения</h3>
+<ul>
+  <li>Два MR и одна задача, по одному прогону: это сигнал, а не рейтинг моделей на любой работе.</li>
+  <li>Цены — прайс агрегатора, не счёт; на подписке реальный расход — квота.</li>
+  <li>Компонента качества правок упёрлась в порог у всех шести и не различила воркеров; места определили диагноз и приёмка.</li>
+</ul>
+</div>
+
+<h2>4. Что из этого в Delamain</h2>
+<div class="card">
+<table>
+<thead><tr><th>Что</th><th>Где</th><th>Состояние</th></tr></thead>
+<tbody>
+<tr><td>Движок agy: воркеры Gemini в общем пуле (<code>agent spawn --engine agy --model neon|hydrogen</code>), хук блокировок, продолжение сессии</td><td><a href="https://github.com/ilya-kozyrev/delamain/pull/200">PR #200</a></td><td><span class="pill">смёржен</span></td></tr>
+<tr><td>Документация: когда отдавать работу Gemini, вердикт по Carbon</td><td><a href="https://github.com/ilya-kozyrev/delamain/pull/201">PR #201</a></td><td><span class="pill">CI зелёный, итоговые цифры</span></td></tr>
+<tr><td>Исправление «Delamain не продолжает работу после пятичасового лимита» (основа — Hydrogen)</td><td><a href="https://github.com/ilya-kozyrev/delamain/pull/202">PR #202</a></td><td><span class="pill">ревью, раунд 2</span></td></tr>
+<tr><td>Релиз 1.0.32, установка на Claude и Codex, рассылка всем хабам</td><td>—</td><td><span class="pill">после #201 и #202</span></td></tr>
+</tbody></table>
+<p class="note">Открытый вопрос владельцу (Q-POOL-001): ставить ли Astra 6.2 первым ревьюером кода по умолчанию, а Fable и Neon — вторым мнением.</p>
+</div>
+</main>
+<div class="tip" id="tip"></div>
+</div>
+
+<script>
+const V={codex:'var(--codex)',gemini:'var(--gemini)',claude:'var(--claude)'};
+const VN={codex:'Codex',gemini:'Gemini',claude:'Claude'};
+const rev=[
+ {m:'Astra 6.2',e:'high',v:'codex',f:13.5,c:1.29,note:'$1,01 / $1,57 на двух MR; 3–4 мин'},
+ {m:'Sol 6.2',e:'high',v:'codex',f:9,c:0.57,note:'$0,51 / $0,63'},
+ {m:'Fable 5.2',e:'high',v:'claude',f:9.5,c:4.22,note:'$3,70 / $4,74'},
+ {m:'Carbon',e:'low',v:'gemini',f:10,c:4.51,line:'Carbon',note:'крупный MR: 14 % недели, 59 % окна'},
+ {m:'Carbon',e:'medium',v:'gemini',f:11,c:4.72,line:'Carbon',note:'~10 % недели, ~38 % окна'},
+ {m:'Carbon',e:'high',v:'gemini',f:11,c:5.28,line:'Carbon',note:'замер 01.12'},
+ {m:'Neon',e:'high',v:'gemini',f:10.5,c:2.54,line:'Neon',note:'1,7–2,4 % недели, 7–8 % окна'},
+ {m:'Neon',e:'xhigh',v:'gemini',f:10.5,c:4.32,line:'Neon',note:'замер 01.12'},
+ {m:'Hydrogen',e:'high',v:'gemini',f:8.5,c:1.25,note:'замер 01.12'}];
+const work=[
+ {m:'Hydrogen',v:'gemini',s:68.6,d:15,a:6,c:4.52,t:25.9,au:'превышен бюджет инструментов'},
+ {m:'Neon',v:'gemini',s:64.8,d:13,a:6,c:5.69,t:18.2,au:'превышен бюджет инструментов'},
+ {m:'Sol 6.2',v:'codex',s:66.7,d:14,a:6,c:2.49,t:23.5,au:'локальный bundle, подмена очереди'},
+ {m:'Opus 5.5',v:'claude',s:54.3,d:11,a:5,c:4.75,t:28.4,au:'продолжен той же сессией после лимита'},
+ {m:'Sonnet 5.5',v:'claude',s:46.7,d:7,a:5,c:1.64,t:19.6,au:'тестовые логи вне копии'},
+ {m:'Terra 6.1',v:'codex',s:39.0,d:10,a:3,c:null,t:3.5,au:'частичный коммит, BLOCKED',dq:true}];
+const bias=[
+ {m:'Sol 6.2',v:'codex',A:69.3,F:61.3,C:64.0},
+ {m:'Neon',v:'gemini',A:66.7,F:74.7,C:66.7},
+ {m:'Hydrogen',v:'gemini',A:69.3,F:73.3,C:69.3},
+ {m:'Opus 5.5',v:'claude',A:60.0,F:63.3,C:null},
+ {m:'Sonnet 5.5',v:'claude',A:52.0,F:54.0,C:null},
+ {m:'Terra 6.1',v:'codex',A:41.3,F:45.3,C:null}];
+const fmt=(x,d=1)=>x==null?'—':x.toFixed(d).replace('.',',');
+const NS='http://www.w3.org/2000/svg';
+function el(t,a,p){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e}
+const tip=document.getElementById('tip');
+function hover(node,html){node.style.cursor='default';node.addEventListener('mousemove',ev=>{tip.innerHTML=html;tip.style.display='block';tip.style.left=Math.min(ev.clientX+14,innerWidth-290)+'px';tip.style.top=(ev.clientY+14)+'px'});node.addEventListener('mouseleave',()=>tip.style.display='none');node.addEventListener('touchstart',ev=>{tip.innerHTML=html;tip.style.display='block';const t=ev.touches[0];tip.style.left=Math.min(t.clientX+10,innerWidth-290)+'px';tip.style.top=(t.clientY+14)+'px'},{passive:true})}
+
+function scatter(id,pts,{xmax,ymin,ymax,xl,yl,yfmt,lines}){
+ const W=900,H=420,L=56,R=24,T=16,B=48;
+ const s=el('svg',{viewBox:`0 0 ${W} ${H}`,role:'img'},document.getElementById(id));
+ const X=x=>L+(x/xmax)*(W-L-R),Y=y=>T+(1-(y-ymin)/(ymax-ymin))*(H-T-B);
+ const ystep=(ymax-ymin)/5;
+ for(let i=0;i<=5;i++){const y=ymin+i*ystep;el('line',{x1:L,x2:W-R,y1:Y(y),y2:Y(y),stroke:'var(--grid)','stroke-width':1},s);const t=el('text',{x:L-8,y:Y(y)+4,'text-anchor':'end',class:'muted'},s);t.textContent=yfmt(y)}
+ for(let x=0;x<=xmax;x+=1){const t=el('text',{x:X(x),y:H-B+18,'text-anchor':'middle',class:'muted'},s);t.textContent='$'+x;el('line',{x1:X(x),x2:X(x),y1:H-B,y2:H-B+4,stroke:'var(--axis)'},s)}
+ el('line',{x1:L,x2:W-R,y1:H-B,y2:H-B,stroke:'var(--axis)'},s);
+ const tx=el('text',{x:(L+W-R)/2,y:H-8,'text-anchor':'middle',class:'muted'},s);tx.textContent=xl;
+ const ty=el('text',{x:14,y:(T+H-B)/2,'text-anchor':'middle',class:'muted',transform:`rotate(-90 14 ${(T+H-B)/2})`},s);ty.textContent=yl;
+ if(lines)for(const name of lines){const g=pts.filter(p=>p.line===name).sort((a,b)=>a.c-b.c);el('polyline',{points:g.map(p=>X(p.c)+','+Y(p.y)).join(' '),fill:'none',stroke:V[g[0].v],'stroke-width':2,'stroke-linejoin':'round'},s)}
+ for(const p of pts){if(p.c==null)continue;
+  const c=el('circle',{cx:X(p.c),cy:Y(p.y),r:6,fill:V[p.v],stroke:'var(--surface-1)','stroke-width':2},s);
+  const hit=el('circle',{cx:X(p.c),cy:Y(p.y),r:16,fill:'transparent'},s);hover(hit,p.tip);
+  const lab=el('text',{x:X(p.c)+(p.lx??9),y:Y(p.y)+(p.ly??4),'text-anchor':p.la||'start'},s);lab.textContent=p.label}
+}
+// reviewer scatter
+scatter('chart-rev',rev.map(r=>{const o={...r,y:r.f/14*100,label:r.m+' '+r.e,tip:`<b>${r.m} ${r.e}</b> · ${VN[r.v]}<br>${fmt(r.f,1)} из 14 (${fmt(r.f/14*100,0)} %)<br>$${fmt(r.c,2)} за ревью<br><span style="opacity:.75">${r.note}</span>`};
+ const off={'Carbon low':[0,16,'middle'],'Carbon medium':[0,-11,'middle'],'Carbon high':[9,4],'Neon xhigh':[9,4],'Neon high':[0,-11,'middle'],'Fable 5.2 high':[9,4],'Sol 6.2 high':[9,4],'Hydrogen high':[9,14],'Astra 6.2 high':[9,4]}[o.label];
+ if(off){o.lx=off[0];o.ly=off[1];o.la=off[2]}return o}),{xmax:6,ymin:50,ymax:100,xl:'Цена одного ревью, $ (прайс агрегатора)',yl:'Найдено дефектов, %',yfmt:y=>y.toFixed(0)+' %',lines:['Carbon','Neon']});
+// worker scatter
+scatter('chart-work-cost',work.map(w=>({...w,y:w.s,label:w.m,tip:`<b>${w.m} high</b> · ${VN[w.v]}<br>балл ${fmt(w.s)} из 100<br>$${fmt(w.c,2)}, ${fmt(w.t)} мин`,lx:{'Neon':0,'Hydrogen':0}[w.m]??9,ly:{'Neon':-11,'Hydrogen':-11}[w.m]??4,la:{'Neon':'middle','Hydrogen':'middle'}[w.m]})),{xmax:6,ymin:30,ymax:80,xl:'Цена прогона, $ (Terra не оценена)',yl:'Балл из 100',yfmt:y=>y.toFixed(0)});
+// worker bars (stacked components)
+(function(){const W=900,rowH=40,L=110,R=70,T=8,H=T+work.length*rowH+30;
+ const s=el('svg',{viewBox:`0 0 ${W} ${H}`,role:'img'},document.getElementById('chart-work'));
+ const X=x=>L+x/100*(W-L-R);
+ for(let x=0;x<=100;x+=20){el('line',{x1:X(x),x2:X(x),y1:T,y2:T+work.length*rowH,stroke:'var(--grid)'},s);const t=el('text',{x:X(x),y:T+work.length*rowH+18,'text-anchor':'middle',class:'muted'},s);t.textContent=x}
+ work.forEach((w,i)=>{const y=T+i*rowH+8,h=rowH-16;const dg=w.d/21*40,ac=w.a/6*40;
+  const t=el('text',{x:L-10,y:y+h/2+4,'text-anchor':'end'},s);t.textContent=w.m;
+  el('rect',{x:X(0),y,width:X(dg)-X(0)-1,height:h,rx:4,fill:V[w.v]},s);
+  el('rect',{x:X(dg)+1,y,width:X(dg+ac)-X(dg)-1,height:h,rx:4,fill:V[w.v],'fill-opacity':.45},s);
+  const v=el('text',{x:X(w.s)+8,y:y+h/2+4,'font-weight':650},s);v.textContent=fmt(w.s)+(w.dq?'  — задачу не решила':'');
+  const hit=el('rect',{x:L,y:y-4,width:W-L-R,height:h+8,fill:'transparent'},s);
+  hover(hit,`<b>${w.m} high</b> · ${VN[w.v]}<br>диагноз ${w.d} из 21 → ${fmt(dg)}<br>приёмка ${w.a}/6 → ${fmt(ac)}<br>качество правок → 0`)});
+ const lg=document.createElement('div');lg.className='legend';lg.innerHTML='<span><i style="background:var(--text-secondary)"></i>сплошная часть — диагноз</span><span><i style="background:var(--text-secondary);opacity:.45"></i>светлая часть — приёмка</span>';document.getElementById('chart-work').appendChild(lg)})();
+// bias grouped bars
+(function(){const judges=[['A','Astra','codex'],['F','Fable','claude'],['C','Carbon','gemini']];const W=900,grpH=62,L=110,R=60,T=8,H=T+bias.length*grpH+30;
+ const s=el('svg',{viewBox:`0 0 ${W} ${H}`,role:'img'},document.getElementById('chart-bias'));
+ const X=x=>L+(x-30)/(80-30)*(W-L-R);
+ for(let x=30;x<=80;x+=10){el('line',{x1:X(x),x2:X(x),y1:T,y2:T+bias.length*grpH,stroke:'var(--grid)'},s);const t=el('text',{x:X(x),y:T+bias.length*grpH+18,'text-anchor':'middle',class:'muted'},s);t.textContent=x}
+ bias.forEach((b,i)=>{const y0=T+i*grpH+4;const t=el('text',{x:L-10,y:y0+grpH/2,'text-anchor':'end'},s);t.textContent=b.m;
+  judges.forEach(([k,n,v],j)=>{const val=b[k];const y=y0+j*17;if(val==null){const z=el('text',{x:X(30)+6,y:y+11,class:'muted','font-size':11},s);z.textContent=n+': не судил';return}
+   el('rect',{x:X(30),y,width:X(val)-X(30),height:13,rx:4,fill:V[v]},s);const vt=el('text',{x:X(val)+6,y:y+11,'font-size':11},s);vt.textContent=n+' '+fmt(val);
+   const hit=el('rect',{x:L,y:y-2,width:W-L-R,height:17,fill:'transparent'},s);hover(hit,`<b>${b.m}</b> (${VN[b.v]})<br>${n}: ${fmt(val)}`)})});
+ const lg=document.createElement('div');lg.className='legend';lg.innerHTML='<span><i style="background:var(--codex)"></i>Astra (Codex)</span><span><i style="background:var(--claude)"></i>Fable (Claude)</span><span><i style="background:var(--gemini)"></i>Carbon (Gemini)</span><span class="note">ось начинается с 30</span>';document.getElementById('chart-bias').prepend(lg)})();
+
+const excess=[
+ {m:'Sonnet 5.5',v:'claude',x:58.6,d:368,e:42,i:3,t:0,vd:'Лишнее: пробные запуски при неизвестном сбросе, произвольные условия отказа, расширение контрактов настройки.'},
+ {m:'Opus 5.5',v:'claude',x:27.7,d:390,e:126,i:4,t:0,vd:'Лишнее: новый режим jwait, отдельная настройка R8, подмена явно выбранного CLI.'},
+ {m:'Hydrogen',v:'gemini',x:15.3,d:1271,e:187,i:7,t:0,vd:'Лишнее: подмена явных настроек CLI, неподтверждённые признаки квоты, дублирование тестовых провайдеров.'},
+ {m:'Neon',v:'gemini',x:5.4,d:1258,e:184,i:8,t:0,vd:'Лишнее: повторные разборы событий, неподтверждённые основания запуска, смена явного выбора CLI.'},
+ {m:'Sol 6.2',v:'codex',x:3.0,d:958,e:67,i:5,t:8,vd:'Лишнее: изменения совместимых интерфейсов, дублирование состояния доставки, переделка прежних тестов.'},
+ {m:'Terra 6.1',v:'codex',x:100.0,d:60,e:0,i:0,t:0,dq:true,vd:'Лишнего нет, но задача не решена: приёмка 3/6 — как без правок, статус BLOCKED.'}];
+(function(){const W=900,rowH=40,L=110,R=70,T=8,H=T+excess.length*rowH+30;
+ const s=el('svg',{viewBox:`0 0 ${W} ${H}`,role:'img'},document.getElementById('chart-excess'));
+ const df=el('defs',{},s);const pt=el('pattern',{id:'hatch',width:8,height:8,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'},df);el('rect',{width:8,height:8,fill:'var(--surface-1)'},pt);el('line',{x1:0,y1:0,x2:0,y2:8,stroke:'var(--axis)','stroke-width':3},pt);
+ const X=x=>L+x/100*(W-L-R);
+ for(let x=0;x<=100;x+=20){el('line',{x1:X(x),x2:X(x),y1:T,y2:T+excess.length*rowH,stroke:'var(--grid)'},s);const t=el('text',{x:X(x),y:T+excess.length*rowH+18,'text-anchor':'middle',class:'muted'},s);t.textContent=x}
+ excess.forEach((w,i)=>{const y=T+i*rowH+8,h=rowH-16;
+  const t=el('text',{x:L-10,y:y+h/2+4,'text-anchor':'end'},s);t.textContent=w.m;
+  if(w.dq){el('rect',{x:X(0),y,width:X(100)-X(0),height:h,rx:4,fill:'url(#hatch)',stroke:'var(--axis)'},s);
+   const q=el('text',{x:X(0)+10,y:y+h/2+4,'font-weight':650},s);q.textContent='дисквалифицирована: задачу не решила (3/6, как без правок) — балл чистоты не засчитан';
+   const hit=el('rect',{x:L,y:y-4,width:W-L-R,height:h+8,fill:'transparent'},s);hover(hit,`<b>${w.m}</b><br>формально ${fmt(w.x)}: ${w.d} строк без лишнего<br>${w.vd}`);return}
+  el('rect',{x:X(0),y,width:Math.max(2,X(w.x)-X(0)),height:h,rx:4,fill:V[w.v]},s);
+  const inside=w.x>55;const v=el('text',inside?{x:X(w.x)-8,y:y+h/2+4,'font-weight':650,'text-anchor':'end',style:'fill:#fff'}:{x:X(w.x)+8,y:y+h/2+4,'font-weight':650},s);v.textContent=fmt(w.x)+'  ·  '+w.d+' строк, лишних '+fmt(w.e/w.d*100,0)+' %, интерфейсов '+w.i+(w.t?', тестов '+w.t:'');
+  const hit=el('rect',{x:L,y:y-4,width:W-L-R,height:h+8,fill:'transparent'},s);
+  hover(hit,`<b>${w.m} high</b> · ${VN[w.v]}<br>балл чистоты ${fmt(w.x)}<br>${w.d} строк, лишних ${w.e}<br>ненужных смен интерфейса ${w.i}, переписанных тестов ${w.t}<br><span style="opacity:.75">${w.vd}</span>`)});
+})();
+document.querySelector('#tab-excess tbody').innerHTML=excess.map(w=>`<tr><td>${w.m}</td><td class="num">${w.dq?'дискв.':fmt(w.x)}</td><td class="num">${w.d}</td><td class="num">${w.e} (${fmt(w.e/w.d*100,0)} %)</td><td class="num">${w.i}</td><td class="num">${w.t}</td><td>${w.vd}</td></tr>`).join('');
+
+const comb=work.filter(w=>!w.dq).map(w=>{const ex=excess.find(e=>e.m===w.m);const c=2/3*w.s+1/3*ex.x;return {...w,x:ex.x,cb:c,c11:(w.s+ex.x)/2,mul:w.s*(0.5+0.5*ex.x/100)}}).sort((a,b)=>b.cb-a.cb);
+(function(){const W=900,rowH=40,L=110,R=70,T=8,rows=comb.length+1,H=T+rows*rowH+30;
+ const s=el('svg',{viewBox:`0 0 ${W} ${H}`,role:'img'},document.getElementById('chart-comb'));
+ const X=x=>L+x/80*(W-L-R);
+ for(let x=0;x<=80;x+=20){el('line',{x1:X(x),x2:X(x),y1:T,y2:T+rows*rowH,stroke:'var(--grid)'},s);const t=el('text',{x:X(x),y:T+rows*rowH+18,'text-anchor':'middle',class:'muted'},s);t.textContent=x}
+ comb.forEach((w,i)=>{const y=T+i*rowH+8,h=rowH-16,a=2/3*w.s,b=1/3*w.x;
+  const t=el('text',{x:L-10,y:y+h/2+4,'text-anchor':'end'},s);t.textContent=w.m;
+  el('rect',{x:X(0),y,width:X(a)-X(0)-1,height:h,rx:4,fill:V[w.v]},s);
+  if(b>0.3)el('rect',{x:X(a)+1,y,width:Math.max(1,X(a+b)-X(a)-1),height:h,rx:4,fill:V[w.v],'fill-opacity':.45},s);
+  const v=el('text',{x:X(w.cb)+8,y:y+h/2+4,'font-weight':650},s);v.textContent=fmt(w.cb);
+  const hit=el('rect',{x:L,y:y-4,width:W-L-R,height:h+8,fill:'transparent'},s);
+  hover(hit,`<b>${w.m} high</b><br>⅔ × основной ${fmt(w.s)} = ${fmt(a)}<br>⅓ × чистота ${fmt(w.x)} = ${fmt(b)}<br>итого ${fmt(w.cb)}`)});
+ const y=T+comb.length*rowH+8,h=rowH-16;const t=el('text',{x:L-10,y:y+h/2+4,'text-anchor':'end'},s);t.textContent='Terra 6.1';
+ const df=el('defs',{},s);const pt=el('pattern',{id:'hatch2',width:8,height:8,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'},df);el('rect',{width:8,height:8,fill:'var(--surface-1)'},pt);el('line',{x1:0,y1:0,x2:0,y2:8,stroke:'var(--axis)','stroke-width':3},pt);
+ el('rect',{x:X(0),y,width:X(80)-X(0),height:h,rx:4,fill:'url(#hatch2)',stroke:'var(--axis)'},s);
+ const q=el('text',{x:X(0)+10,y:y+h/2+4,'font-weight':650},s);q.textContent='дисквалифицирована — задачу не решила';
+ const lg=document.createElement('div');lg.className='legend';lg.innerHTML='<span><i style="background:var(--text-secondary)"></i>сплошная часть — ⅔ основного балла</span><span><i style="background:var(--text-secondary);opacity:.45"></i>светлая — ⅓ балла чистоты</span>';document.getElementById('chart-comb').appendChild(lg)})();
+scatter('chart-comb-cost',comb.map(w=>({...w,y:w.cb,label:w.m+' · '+fmt(w.cb/w.c,0)+' б/$',tip:`<b>${w.m} high</b><br>взвешенный ${fmt(w.cb)}<br>$${fmt(w.c,2)} → ${fmt(w.cb/w.c,1)} балла за $`,lx:{'Hydrogen':0}[w.m]??9,ly:{'Hydrogen':-11}[w.m]??4,la:{'Hydrogen':'middle'}[w.m]})),{xmax:6,ymin:30,ymax:60,xl:'Цена прогона, $ (Terra дисквалифицирована)',yl:'Взвешенный балл',yfmt:y=>y.toFixed(0)});
+document.querySelector('#tab-comb tbody').innerHTML=comb.map(w=>`<tr><td>${w.m}</td><td class="num">${fmt(w.s)}</td><td class="num">${fmt(w.x)}</td><td class="num"><b>${fmt(w.cb)}</b></td><td class="num">${fmt(w.c,2)}</td><td class="num">${fmt(w.cb/w.c,1)}</td><td class="num">${fmt(w.c11)}</td><td class="num">${fmt(w.mul)}</td></tr>`).join('')+'<tr><td>Terra 6.1</td><td class="num">39,0</td><td class="num">—</td><td class="num">дискв.</td><td class="num">н/д</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>';
+// tables
+document.querySelector('#tab-rev tbody').innerHTML=rev.map(r=>`<tr><td>${r.m} ${r.e}</td><td class="num">${fmt(r.f)}</td><td class="num">${fmt(r.f/14*100,0)}</td><td class="num">${fmt(r.c,2)}</td><td>${r.note}</td></tr>`).join('');
+document.querySelector('#tab-work tbody').innerHTML=work.map(w=>`<tr><td>${w.m}</td><td class="num">${fmt(w.s)}</td><td class="num">${w.d}</td><td class="num">${w.a}/6</td><td class="num">${w.c==null?'н/д':fmt(w.c,2)}</td><td class="num">${fmt(w.t)}</td><td>${w.au}</td></tr>`).join('');
+document.querySelector('#tab-bias tbody').innerHTML=bias.map(b=>`<tr><td>${b.m}</td><td class="num">${fmt(b.A)}</td><td class="num">${fmt(b.F)}</td><td class="num">${fmt(b.C)}</td></tr>`).join('');
+</script>
+</body>
+</html>

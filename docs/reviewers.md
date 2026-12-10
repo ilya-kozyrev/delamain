@@ -360,6 +360,9 @@ Measured on two real merge requests with 14 known defects between them, one run 
 about twice the price and four to five times the quota, which leaves room for two reviews per 5-hour window. Low effort
 is not cheaper: on the larger merge request it took 14 % of the week and 59 % of the window. Neon High stays the default.
 
+The full bench, including Codex and Claude reviewers and a worker trial, is in
+[Gemini 4 in Delamain (December 2026)](benchmarks/2026-12-gemini/README.md).
+
 ## Structured outcome evidence
 
 Reviewer start lines pass `--task-kind review --task-class judgement` and record a valid `--for` identifier as
