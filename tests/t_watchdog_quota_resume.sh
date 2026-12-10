@@ -2,7 +2,7 @@
 # Five-hour quota limit recovery across Claude bg/Desktop, Codex app/terminal, detached hubs, and headless Claude/Codex/agy agents.
 . "$(dirname "$0")/lib.sh"
 new_home; R=$AGENT_HUB_HOME
-export AGENT_HUB_WATCHDOG=on AGENT_HUB_NOTIFY_LOCAL=off
+export AGENT_HUB_WATCHDOG=on AGENT_HUB_NOTIFY_LOCAL=off TZ=UTC
 unset AGENT_HUB_WATCHDOG_NOW AGENT_HUB_NOTIFY_CMD AGENT_HUB_WATCHDOG_API_ERROR
 
 # ================================================================ 1. Desktop bundle CLAUDE_BIN shim & auto-update recovery
@@ -130,6 +130,9 @@ calls = [json.loads(l)["argv"] for l in open(sys.argv[1]) if l.strip()]
 assert any("--resume" in a and "11111111-1111-4111-8111-111111111111" in a for a in calls), calls
 PY
 check $? 0 "claude-bg post-reset resumed the same session id"
+AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T19:24:00+03:00" "$B/watchdog" run --stage sbg > "$R/bg3.out"
+check "$(FX claude-calls "$R/claude.log" | grep -c '^resume ')" 1 "same Claude quota episode stays dispatched across ticks"
+check "$(grep -c 'paused on usage limit' "$R/sbg/coordinator/work/journal-2026-12-09.md")" 1 "one dated quota pause in the stage journal"
 
 # Desktop hub: held before 18:55, notify-only after 18:55
 DSK_LOCAL=local_22222222-2222-4222-8222-222222222222
@@ -150,7 +153,7 @@ AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T17:19:00+03:00" AG
 grep -q "not woken before 18:55" "$R/dsk1.out"; check $? 0 "Desktop hub held before 18:55"
 check "$(wc -l < "$R/notify.log" | tr -d ' ')" 0 "Desktop hub sends no notification while window is closed"
 AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T18:59:00+03:00" AGENT_HUB_NOTIFY_LOCAL=on "$B/watchdog" run --stage sdsk > "$R/dsk2.out" 2>&1
-grep -q "a Desktop session cannot be woken from outside" "$R/dsk2.out" && grep -q "delamain: sdsk" "$R/notify.log"
+grep -q "a Desktop session cannot be woken from outside" "$R/dsk2.out" && grep -q "delamain: sdsk — usage limit reset, hub idle" "$R/notify.log"
 check $? 0 "Desktop hub notifies once after reset and never attempts external resume"
 
 # ================================================================ 4. Codex app hub + native-plan + terminal Codex hub
@@ -209,7 +212,7 @@ for stg, s_id, host in (("scx", sid, "codex-app"), ("scxterm", term_sid, "codex-
             "type": "task_complete", "turn_id": "t1",
             "started_at": int(dt.datetime(2026, 12, 9, 16, 30, 0, tzinfo=tz).timestamp()),
             "completed_at": int(err_t.timestamp()),
-            "error": {"codex_error_info": "usage_limit_exceeded", "message": "You've hit your usage limit."}}},
+            "error": {"codex_error_info": "usage_limit_exceeded", "message": "You've hit your usage limit. Try again at 6:50 PM."}}},
     ]
     rollout.write("".join(json.dumps(e) + "\n" for e in events))
     rollout.close()
@@ -218,13 +221,20 @@ PY
 
 # Before reset (17:19 MSK): neither standalone watchdog nor native-plan may queue/emit candidates
 : > "$R/notify.log"
-AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T17:19:00+03:00" AGENT_HUB_NOTIFY_LOCAL=on "$B/watchdog" run --stage scx > "$R/cx1.out" 2>&1
+AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T18:35:00+03:00" AGENT_HUB_WATCHDOG_API_ERROR=off AGENT_HUB_NOTIFY_LOCAL=on "$B/watchdog" run --stage scx > "$R/cx1.out" 2>&1
 AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T17:19:00+03:00" AGENT_HUB_NOTIFY_LOCAL=on "$B/watchdog" run --stage scxterm > "$R/cxt1.out" 2>&1
 NAT_PRE=$(AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T17:19:00+03:00" "$B/watchdog" native-plan --json --stage scx)
 grep -q "not woken before 18:55" "$R/cx1.out" && grep -q "not woken before 18:55" "$R/cxt1.out"
 check $? 0 "Codex app and terminal hubs are both held while 5h window is closed"
 check "$([ -f "$CX_DIR/calls.jsonl" ] && wc -l < "$CX_DIR/calls.jsonl" | tr -d ' ' || echo 0)" 0 "codex-app: 0 queue calls while 5h window is closed"
-check "$NAT_PRE" "[]" "codex native-plan: returns [] while 5h window is closed (zero model quota spent)"
+check "$NAT_PRE" "[]" "codex native-plan holds while the window is closed"
+AGENT_HUB_WATCHDOG_NOW="2026-12-09T15:59:00Z" "$B/watchdog" native-plan --json --stage scx > "$R/native-ready.json"
+python3 - "$R/native-ready.json" "$CX_SID" <<'PYCODE'
+import json, sys
+c = json.load(open(sys.argv[1]))
+assert len(c) == 1 and c[0]["session"] == sys.argv[2] and c[0]["reason"] == "R4", c
+PYCODE
+check $? 0 "native plan offers the original quota failure after reset"
 check "$(wc -l < "$R/notify.log" | tr -d ' ')" 0 "Codex hubs send zero notifications while 5h window is closed"
 
 # After reset (18:59 MSK): codex-app queues same thread; terminal Codex only notifies; fresh codex-app also yields native-plan R4 candidate when no lines wait
@@ -241,32 +251,29 @@ grep -q "terminal or unconfirmed Codex host" "$R/cxt2.out" && grep -q "delamain:
 check $? 0 "terminal Codex hub stays notify-only after reset (never queued or exec-resumed)"
 check "$(wc -l < "$CX_DIR/calls.jsonl" | tr -d ' ')" 1 "terminal Codex made zero queue calls"
 
-# Native-plan R4 candidate after reset when no journal lines wait
-python3 - "$R" "$CX_SID" <<'PY'
-import json, sys
-from pathlib import Path
-r = Path(sys.argv[1])
-open(r / "scx/coordinator/work/journal-2026-12-09.md", "w").write("")
-st = json.loads((r / ".state/watchdog/state.json").read_text())
-st["stages"]["scx"] = {}
-(r / ".state/watchdog/state.json").write_text(json.dumps(st))
-PY
-NAT_POST=$(AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T18:59:00+03:00" "$B/watchdog" native-plan --json --stage scx)
-python3 - "$NAT_POST" "$CX_SID" <<'PY'
-import json, sys
-c = json.loads(sys.argv[1])
-assert len(c) == 1 and c[0]["session"] == sys.argv[2] and c[0]["reason"] == "R4", c
-PY
-check $? 0 "codex native-plan emits R4 candidate after reset"
+# The accepted standalone dispatch fences a separate native consumer even
+# if the App has not yet written a new rollout event.
+NAT_POST=$(AGENT_HUB_WATCHDOG_NOW="2026-12-09T16:25:00Z" "$B/watchdog" native-plan --json --stage scx)
+check "$NAT_POST" "[]" "standalone quota dispatch also fences native recovery"
+AGENT_HUB_WATCHDOG_NOW="2026-12-09T16:25:00Z" "$B/watchdog" run --stage scx > "$R/cx3.out"
+check "$(wc -l < "$CX_DIR/calls.jsonl" | tr -d ' ')" 1 "same Codex quota turn is queued only once"
 
 # ================================================================ 5. Headless Claude, Codex, and agy workers + detached Codex hub
 AG_CWD=$R/agcwd; mkdir -p "$AG_CWD" "$R/sag/coordinator/work"
 echo "brief" > "$AG_CWD/b.md"
+# The fake providers emit a reset from this clock. No metadata is modified.
+eval "$(python3 - <<'PYCODE'
+import datetime as dt, shlex
+base = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0)
+for key, mins in (("TEST_RESET", 40), ("TEST_PRE", 10), ("TEST_POST", 50), ("TEST_LATER", 75)):
+    print(f"export {key}={shlex.quote((base + dt.timedelta(minutes=mins)).isoformat())}")
+PYCODE
+)"
 # Fake claude/codex/agy that fail with 5h quota on spawn, then succeed on resume
 CL_AG=$R/fake_cl_ag.py
 cat > "$CL_AG" <<'PY'
 #!/usr/bin/env python3
-import json, os, sys
+import datetime as dt, json, os, sys, time
 argv = sys.argv[1:]
 if argv == ["--version"]:
     print("2.1.337 (Claude Code)"); sys.exit(0)
@@ -278,8 +285,15 @@ with open("cl_calls.jsonl", "a") as f:
     f.write(json.dumps({"resume": resume, "sid": sid, "prompt": prompt}) + "\n")
 print(json.dumps({"type": "system", "subtype": "init", "session_id": sid, "model": "claude-sonnet-5-5"}), flush=True)
 if not resume:
+    if os.environ.get("TEST_PAUSE"):
+        time.sleep(2)
+    if os.environ.get("TEST_STRUCTURED"):
+        reset = dt.datetime.fromisoformat(os.environ["TEST_RESET"])
+        print(json.dumps({"type": "rate_limit_event", "rate_limit_info": {
+              "status": "rejected", "resetsAt": int(reset.timestamp())}}), flush=True)
+        sys.exit(1)
     print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "api_error_status": 429,
-                      "num_turns": 1, "result": "You've hit your 5-hour limit · resets 6:50pm (Europe/Moscow)"}), flush=True)
+                      "num_turns": 1, "result": f"You've hit your 5-hour limit · resets at {os.environ['TEST_RESET']}"}), flush=True)
     sys.exit(1)
 print(json.dumps({"type": "assistant", "message": {"id": "a1", "content": [{"type": "text", "text": "DONE resumed claude"}]}}), flush=True)
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "result": "DONE resumed claude"}), flush=True)
@@ -287,7 +301,7 @@ PY
 CX_AG=$R/fake_cx_ag.py
 cat > "$CX_AG" <<'PY'
 #!/usr/bin/env python3
-import json, os, sys, uuid
+import datetime as dt, json, os, sys, uuid
 argv = sys.argv[1:]
 if argv == ["--version"]:
     print("codex-cli 0.160.0"); sys.exit(0)
@@ -299,8 +313,9 @@ with open("cx_calls.jsonl", "a") as f:
 print(json.dumps({"type": "thread.started", "thread_id": sid}), flush=True)
 print(json.dumps({"type": "turn.started"}), flush=True)
 if not resume:
+    clock = dt.datetime.fromisoformat(os.environ["TEST_RESET"]).strftime("%I:%M %p")
     print(json.dumps({"type": "turn.failed", "error": {"codex_error_info": "usage_limit_exceeded",
-          "message": "You've hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at 6:50 PM."}}), flush=True)
+          "message": f"You've hit your usage limit. Try again at {clock}."}}), flush=True)
     sys.exit(1)
 print(json.dumps({"type": "item.completed", "item": {"id": "m1", "type": "agent_message", "text": "DONE resumed codex"}}), flush=True)
 print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}), flush=True)
@@ -334,7 +349,7 @@ if not resume:
     print(json.dumps({"event": "result", "conversation_id": sid, "result": {
         "conversation_id": sid, "status": "FAILED",
         "error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
-                  "message": "You have exhausted your capacity on this model. Your quota will reset after 2h17m."},
+                  "message": "Quota exceeded", "reset_time": os.environ["TEST_RESET"]},
         "num_turns": 1}}), flush=True)
     sys.exit(1)
 print(json.dumps({"event": "step_update", "conversation_id": sid, "step_update": {
@@ -352,7 +367,8 @@ printf '{"sessionId":"%s","cliSessionId":"%s","title":"Desk2","isArchived":false
 export CLAUDE_BIN="$CL_AG" CODEX_BIN="$CX_AG" AGENT_HUB_AGY_BIN="$AGY_AG"
 (
   cd "$AG_CWD"
-  "$B/agent" spawn --stage sag --role cl-w --cwd "$AG_CWD" --engine claude --model sonnet --brief "$AG_CWD/b.md" > "$R/sp-cl.out" 2>&1 || true
+  TEST_PAUSE=1 TEST_STRUCTURED=1 "$B/agent" spawn --stage sag --role cl-w --cwd "$AG_CWD" --engine claude --model sonnet --brief "$AG_CWD/b.md" > "$R/sp-cl.out" 2>&1
+  "$B/agent" send --stage sag cl-w "queued before refusal" > "$R/queue.out"
   "$B/agent" spawn --stage sag --role cx-w --cwd "$AG_CWD" --engine codex --sandbox danger-full-access --brief "$AG_CWD/b.md" > "$R/sp-cx.out" 2>&1 || true
   "$B/agent" spawn --stage sag --role agy-w --cwd "$AG_CWD" --engine agy --model gemini-4-hydrogen-low --reason "test agy" --brief "$AG_CWD/b.md" > "$R/sp-agy.out" 2>&1 || true
   "$B/agent" spawn --stage sag --role stopped-w --cwd "$AG_CWD" --engine claude --model sonnet --brief "$AG_CWD/b.md" > "$R/sp-st.out" 2>&1 || true
@@ -365,37 +381,34 @@ for r in cl-w cx-w agy-w stopped-w retired-w; do
     sleep 0.1
   done
 done
-grep -q "EXIT cl-w: LIMIT, resets 6:50pm" "$R/sag/coordinator/work/journal-"*.md
-check $? 0 "headless Claude LIMIT recorded"
-grep -q "EXIT cx-w: LIMIT, resets 6:50 PM" "$R/sag/coordinator/work/journal-"*.md
-check $? 0 "headless Codex LIMIT recorded"
-grep -q "EXIT agy-w: LIMIT, resets in 2h17m" "$R/sag/coordinator/work/journal-"*.md
-check $? 0 "headless agy LIMIT recorded"
+python3 - "$R/sag/agents" "$TEST_RESET" <<'PYCODE'
+import datetime as dt, json, sys
+from pathlib import Path
+expected = dt.datetime.fromisoformat(sys.argv[2])
+for role in ("cl-w", "cx-w", "agy-w"):
+    meta = json.loads((Path(sys.argv[1]) / role / "meta.json").read_text())
+    assert dt.datetime.fromisoformat(meta["runs"][-1]["limit_exit"]["reset_at"]) == expected, meta["runs"][-1]
+    if role == "cl-w":
+        assert meta["inbox_unread"][0]["msg"] == "queued before refusal"
+PYCODE
+check $? 0 "actual exits record the exact reset, including a Claude refusal without result"
+"$B/agent" send --stage sag cx-w "before reset" > "$R/early-send.out" 2>&1
+check $? 1 "manual send obeys the quota hold"
+grep -q "usage limit held until" "$R/early-send.out"
+check $? 0 "early send reports the quota hold"
 
 # Owner stops stopped-w and retires retired-w; neither may ever be resumed!
 "$B/agent" stop --stage sag stopped-w > /dev/null
 "$B/roles" retire --stage sag retired-w --note "done" > /dev/null
 
-# Backdate agy-w's limit_exit.at and reset_at deterministically to 16:33 -> 18:50 MSK (matching cl-w & cx-w)
-python3 - "$R/sag/agents" <<'PY'
-import datetime as dt, json, sys
-from pathlib import Path
-tz = dt.timezone(dt.timedelta(hours=3))
-at = dt.datetime(2026, 12, 9, 16, 33, 0, tzinfo=tz).isoformat(timespec="seconds")
-reset = dt.datetime(2026, 12, 9, 18, 50, 0, tzinfo=tz).isoformat(timespec="seconds")
-for d in Path(sys.argv[1]).glob("*/meta.json"):
-    m = json.loads(d.read_text())
-    if m.get("runs") and isinstance(m["runs"][-1].get("limit_exit"), dict):
-        m["runs"][-1]["limit_exit"]["at"] = at
-        m["runs"][-1]["limit_exit"]["reset_at"] = reset
-        d.write_text(json.dumps(m, indent=2) + "\n")
-PY
+# Recovery is independent of hub presence.
+"$B/roles" retire --stage sag hub --note "test worker-only stage" > /dev/null
 
-# Before reset (17:19 MSK): zero resumes!
-AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T17:19:00+03:00" "$B/watchdog" run --stage sag > "$R/ag1.out" 2>&1
+# Before reset there are no resumes.
+AGENT_HUB_WATCHDOG_NOW="$TEST_PRE" "$B/watchdog" run --stage sag > "$R/ag1.out" 2>&1
 for r in cl-w cx-w agy-w; do
-  grep -q "$r hit the usage limit: not resumed before 18:55" "$R/ag1.out"
-  check $? 0 "headless $r held before 18:55"
+  grep -q "$r hit the usage limit: not resumed before" "$R/ag1.out"
+  check $? 0 "headless $r held before reset"
 done
 check "$(wc -l < "$AG_CWD/cl_calls.jsonl" | tr -d ' ')" 3 "zero Claude resumes while closed (only 3 initial spawns: cl-w, stopped-w, retired-w)"
 check "$(wc -l < "$AG_CWD/cx_calls.jsonl" | tr -d ' ')" 1 "zero Codex resumes while closed"
@@ -403,12 +416,12 @@ check "$(wc -l < "$AG_CWD/agy_calls.jsonl" | tr -d ' ')" 1 "zero agy resumes whi
 
 # Quiet stage blocks resume even after reset
 "$B/watchdog" quiet --stage sag --reason "owner pause" --for 8h > /dev/null
-AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T18:59:00+03:00" "$B/watchdog" run --stage sag > "$R/agq.out" 2>&1
+AGENT_HUB_WATCHDOG_NOW="$TEST_POST" "$B/watchdog" run --stage sag > "$R/agq.out" 2>&1
 check "$(wc -l < "$AG_CWD/cl_calls.jsonl" | tr -d ' ')" 3 "quiet stage skips headless resume"
 "$B/watchdog" quiet --stage sag --clear > /dev/null
 
-# After reset (18:59 MSK): active cl-w, cx-w, agy-w resume; stopped-w and retired-w stay stopped!
-AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T18:59:00+03:00" "$B/watchdog" run --stage sag > "$R/ag2.out" 2>&1
+# After reset: active cl-w, cx-w, agy-w resume; stopped-w and retired-w stay stopped!
+AGENT_HUB_WATCHDOG_NOW="$TEST_POST" "$B/watchdog" run --stage sag > "$R/ag2.out" 2>&1
 check $? 0 "post-reset worker resume tick exits 0"
 for r in cl-w cx-w agy-w; do
   grep -q "resumed $r (agent send --stage sag $r): usage limit reset" "$R/ag2.out"
@@ -426,7 +439,7 @@ check "$(wc -l < "$AG_CWD/cx_calls.jsonl" | tr -d ' ')" 2 "exactly 1 Codex resum
 check "$(wc -l < "$AG_CWD/agy_calls.jsonl" | tr -d ' ')" 2 "exactly 1 agy resume"
 # Wait for resumed runs to exit, then a second tick does NOT re-resume finished agents
 sleep 0.5
-AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T19:05:00+03:00" "$B/watchdog" run --stage sag > "$R/ag3.out" 2>&1
+AGENT_HUB_WATCHDOG_NOW="$TEST_LATER" "$B/watchdog" run --stage sag > "$R/ag3.out" 2>&1
 check "$(wc -l < "$AG_CWD/cl_calls.jsonl" | tr -d ' ')" 4 "finished agent is not re-resumed on next tick"
 
 # Detached Codex hub: held while closed, woken after reset
@@ -441,22 +454,22 @@ for i in $(seq 1 80); do
 done
 DCX_SID=$(python3 -c "import json; print(json.load(open('$R/sdcx/agents/hub-codex/meta.json'))['session_id'])")
 "$B/roles" set --stage sdcx hub "$DCX_SID" --kind cli --tag hub-codex > /dev/null
-python3 - "$R/sdcx/agents/hub-codex/meta.json" "$R/sdcx/agents/hub-codex/log.jsonl" <<'PY'
-import datetime as dt, json, os, sys
-tz = dt.timezone(dt.timedelta(hours=3))
-err_dt = dt.datetime(2026, 12, 9, 16, 33, 0, tzinfo=tz)
-m = json.load(open(sys.argv[1]))
-m["runs"][-1]["limit_exit"]["at"] = err_dt.isoformat(timespec="seconds")
-m["runs"][-1]["limit_exit"]["reset_at"] = dt.datetime(2026, 12, 9, 18, 50, 0, tzinfo=tz).isoformat(timespec="seconds")
-json.dump(m, open(sys.argv[1], "w"), indent=2)
-os.utime(sys.argv[2], (err_dt.timestamp(), err_dt.timestamp()))
-PY
-AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T17:19:00+03:00" "$B/watchdog" run --stage sdcx > "$R/dcx1.out" 2>&1
-grep -q "not woken before 18:55" "$R/dcx1.out"
+AGENT_HUB_WATCHDOG_NOW="$TEST_PRE" "$B/watchdog" run --stage sdcx > "$R/dcx1.out" 2>&1
+grep -q "not woken before" "$R/dcx1.out"
 check $? 0 "detached Codex hub held while closed"
 check "$(wc -l < "$DCX_CWD/cx_calls.jsonl" | tr -d ' ')" 1 "detached Codex hub made zero resume calls while closed"
-AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T18:59:00+03:00" "$B/watchdog" run --stage sdcx > "$R/dcx2.out" 2>&1
+AGENT_HUB_WATCHDOG_NOW="$TEST_POST" "$B/watchdog" run --stage sdcx > "$R/dcx2.out" 2>&1
 grep -q "woke hub-codex (agent send --stage sdcx hub-codex" "$R/dcx2.out"
 check $? 0 "detached Codex hub resumed via agent send after reset"
 check "$(wc -l < "$DCX_CWD/cx_calls.jsonl" | tr -d ' ')" 2 "detached Codex hub ran exactly once after reset"
+python3 - "$AG_CWD" <<'PYCODE'
+import json, sys
+from pathlib import Path
+for name in ("cl", "cx", "agy"):
+    calls = [json.loads(line) for line in (Path(sys.argv[1]) / f"{name}_calls.jsonl").read_text().splitlines()]
+    assert calls[-1]["resume"] and calls[-1]["sid"] == calls[0]["sid"], calls
+    if name == "cl":
+        assert calls[-1]["prompt"].count("queued before refusal") == 1, calls[-1]
+PYCODE
+check $? 0 "all engines resume the original session, including the unread inbox message"
 exit $fail

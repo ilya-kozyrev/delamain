@@ -243,7 +243,7 @@ out=command('watchdog','run','--stage','r4-control',extra={'AGENT_HUB_WATCHDOG_N
 assert len(calls())==before_calls+1 and calls()[-1][1:3]==['--thread',sid] and 'dead turn' in out,(out,calls())
 assert 'last turn ended on an API error' in calls()[-1][4],calls()[-1]
 print('PASS R4 retries a final matching own-turn server_overloaded error on the same confirmed idle app UUID')
-for code in ('usage_limit_exceeded','rate_limit_exceeded','unauthorized','other','future_error',None):
+for code in ('unauthorized','other','future_error',None):
  bad={**complete_event,'payload':{**complete_event['payload'],'error':{'codex_error_info':code}}}
  failed_rollout(start_event,bad)
  assert wc.state('r4-control',r4rec,tick_now)['dead_turn'] is None,code
@@ -272,7 +272,7 @@ mode('idle')
 assert wc.state('r4-control',{**r4rec,'host':None},tick_now)['dead_turn'] is None
 with p.open('ab') as f:f.write(b'{"type":')
 assert wc.state('r4-control',r4rec,tick_now)['dead_turn'] is None
-print('PASS R4 rejects quota/auth/unknown errors, superseded/user-aborted turns, inherited/unmatched/partial evidence and non-idle hosts')
+print('PASS R4 rejects auth/unknown errors, superseded/user-aborted turns, inherited/unmatched/partial evidence and non-idle hosts')
 missing={**rec,'session':'cccccccc-3333-4333-8333-333333333333'}
 assert wc.state('stage-a',missing,now)['last_activity'] is None
 assert wc.state('stage-a',missing,now)['transport']=='notify'

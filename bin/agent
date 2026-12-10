@@ -848,7 +848,8 @@ def launch_process(meta: dict, prompt: str, resume: bool, agy_run=None, *, dispa
            "journal_offset": journal_file.stat().st_size if journal_file.exists() else 0, "id": run_id, "at": hc.now().isoformat(timespec="seconds"),
            "kind": "resume" if resume else "spawn", "prompt": stdin_file.name,
            "engine": engine, "requested_model": meta.get("requested_model", meta.get("model")), "effort": meta.get("effort"),
-           "log_offset": offset, "stderr_offset": stderr_offset, "resume_reason": meta.pop("next_resume_reason", None)}
+           "log_offset": offset, "stderr_offset": stderr_offset, "resume_reason": meta.pop("next_resume_reason", None),
+           "quota_recovery": True}
     if agy_run is not None:
         run["agy_hook_workspace"] = agy_run.workspace.name
     try:
@@ -1417,7 +1418,8 @@ def observe_death(stage: str, meta: dict, mtime) -> "str | object | None":
             if not process_gone(fresh):
                 return None
             info = latest_run_log(fresh)
-            lim = record_limit(fresh, info)
+            run = (fresh.get("runs") or [{}])[-1]
+            lim = record_limit(fresh, info) if run.get("quota_recovery") else None
             telemetry(capture_end, fresh, observed=True)
             if lim and claim_exit(stage, fresh):
                 return hc.journal_append(stage, fresh["tag"], limit_line(fresh, lim))
@@ -1607,8 +1609,11 @@ def task_is_closed(meta):
         return False
     file = outcomes.path(outcome_stage(meta), meta["task_id"])
     events, torn = outcomes.read(file)
+    current = run_identity(meta)["run"]
+    current_index = next((i for i, ev in enumerate(events) if ev["type"] == "run_started" and ev["run_id"] == current), 0)
     return torn or any(ev["type"] == "task_closed" and ev["source"] == "hub"
-                       and ev["run_id"] == run_identity(meta)["run"] for ev in events)
+                       and ev["run_id"] in {None, *(start["run_id"] for start in events[current_index:] if start["type"] == "run_started")}
+                       for ev in events[current_index:])
 
 
 def recovery_guard(stage, meta, expected, now):
@@ -1651,6 +1656,7 @@ def _send_locked(stage: str, a, msg: str) -> int:
         # exits are eligible for automatic recovery.
         lim = limit_details(meta, latest_run_log(meta))
     if not live and lim:
+        now = now.astimezone(hc.dt.timezone.utc)
         reset = quota_reset.parse_iso(lim.get("reset_at"))
         reason = "reset unknown" if reset is None else (
             f"held until {(reset + quota_reset.LIMIT_SLACK).isoformat(timespec='minutes')}"
@@ -1666,6 +1672,7 @@ def _send_locked(stage: str, a, msg: str) -> int:
                 return 0
             raise hc.Failure(f"agent {a.role}: usage limit {reason}; unread messages stay queued")
     if expected and expected.get("quota"):
+        now = now.astimezone(hc.dt.timezone.utc)
         reset = quota_reset.parse_iso((run.get("limit_exit") or {}).get("reset_at"))
         if reset is None or now > reset + quota_reset.LIMIT_SLACK + quota_reset.RECOVERY_WINDOW or run.get("quota_attempt"):
             raise hc.Failure("quota recovery expired or already attempted")
@@ -2063,8 +2070,7 @@ def note_exit(a) -> int:
     meta = load_meta(stage, a.role)
     info = latest_run_log(meta)
     lim = record_limit(meta, info, a.code)
-    # a result of an earlier run is not this run's: an init (or a Codex turn start) after the last result means the
-    # run that just exited produced none (a resumed run that died, or was stopped, before its first answer)
+    # An init or turn start after the last result supersedes that result.
     r = {} if info["running_after_result"] else (info["result"] or {})
     runs = meta.get("runs") or []
     since = hc.dt.datetime.fromisoformat(runs[-1]["at"]) if runs else hc.now() - hc.dt.timedelta(days=1)

@@ -66,7 +66,7 @@ def parse_iso(raw: str | None, default_tz=None) -> dt.datetime | None:
         t = dt.datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
-    return _aware(t, tz)
+    return _aware(t, tz).astimezone(dt.timezone.utc)
 
 
 def _zone_or_default(zone: str | None, default_tz):
@@ -152,7 +152,7 @@ def _resolve_wall_clock(
 
 
 def _finite(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
 def _epoch_reset(value, error_at):

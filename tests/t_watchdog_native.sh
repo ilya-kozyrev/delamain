@@ -138,7 +138,7 @@ assert run('native-plan','--json','--stage','native',extra={'AGENT_HUB_WATCHDOG_
 events[-1]['payload']['error']['codex_error_info']='usage_limit_exceeded'
 rollout.write_text(''.join(json.dumps(e)+'\n' for e in events));os.utime(rollout,(ago,ago))
 assert plan()['candidates']==[] and not calls.exists()
-print('PASS native R4 uses narrow final overload only; quota errors and disabled R4 are excluded')
+print('PASS native R4 uses narrow final overload only; quota errors with unknown reset and disabled R4 are excluded')
 PY
 check $? 0 'app-native watchdog bridge protocol controls'
 exit $fail

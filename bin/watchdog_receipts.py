@@ -81,7 +81,7 @@ def remember(state, episode):
     ledger[episode["session"].lower()] = dict(episode)
 
 
-def guard(wd, state, sid, now, *, stage=None, native=False, quota_turn=None):
+def guard(wd, state, sid, now, *, stage=None, native=False, quota=None):
     """Unknown outcomes survive actor changes, backoff and new work until own-turn progress."""
     ledger = state.get("uuid_receipts", {})
     if not isinstance(ledger, dict):
@@ -113,10 +113,9 @@ def guard(wd, state, sid, now, *, stage=None, native=False, quota_turn=None):
             return "UUID receipt outcome is malformed; wake cancelled"
         acted = wd.parse_ts(ep.get("acted_at"))
         progressed = recipient_activity(rollout[0] if rollout else None, sid, acted, now)
-        if quota_turn and ep.get("quota_turn") == quota_turn and result != "completed-skip":
+        if quota and ep.get("quota_turn") == quota["turn_id"] and result != "completed-skip":
             return "this quota failure already has a recovery attempt"
-        newer_quota = quota_turn and wc_limit_after(rollout, sid, quota_turn, acted, now)
-        if newer_quota:
+        if quota and acted and quota["at"] > acted:
             continue  # the refused wake can be retried only after the new limit ends
         if result == "unknown" and not progressed:
             return "the UUID has unknown delivery with no verified recipient turn progress"
@@ -131,14 +130,6 @@ def guard(wd, state, sid, now, *, stage=None, native=False, quota_turn=None):
         if now < nxt:
             return "the UUID has a cooling delivery attempt"
     return ""
-
-
-def wc_limit_after(rollout, sid, turn, acted, now):
-    if not rollout or acted is None:
-        return False
-    import watchdog_codex
-    error = watchdog_codex.limit_turn(rollout[0], sid, now)
-    return error and error["turn_id"] == turn and error["at"] > acted
 
 
 def cli_claim(wd, tick, sid, *, quota_turn=None):

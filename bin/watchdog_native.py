@@ -16,6 +16,7 @@ import engines
 import hubcore as hc
 import watchdog_codex as wc
 import watchdog_receipts as receipts
+import quota_reset
 
 
 def fingerprint(value):
@@ -56,6 +57,8 @@ def candidate(wd, tick, stage):
         hold = limit_ev["hold_until"]
         if hold is None or tick.now < hold:
             return None, f"usage limit hold until {wd.iso(hold)}" if hold else "usage limit reset is unknown"
+        if tick.now > hold + quota_reset.RECOVERY_WINDOW:
+            return None, "quota recovery expired"
         if not wd.flag("AGENT_HUB_WATCHDOG_API_ERROR"):
             return None, "automatic quota recovery is disabled"
     error = (limit_ev or wc.retryable_turn(rollout[0], sid, tick.now)
@@ -68,15 +71,15 @@ def candidate(wd, tick, stage):
     failure = {"at": wd.iso(error["at"]), "turn_id": error["turn_id"], "error": error["error"]} if dead else None
     work = {"lines": [ln[1] for ln in lines], "night": night[1] if night else None, "failed_turn": failure}
     work_id = fingerprint(work)
-    why = receipts.guard(wd, tick.state, sid, tick.now, stage=stage, native=True,
-                         quota_turn=limit_ev["turn_id"] if limit_ev else None)
+    why = receipts.guard(wd, tick.state, sid, tick.now, stage=stage, native=True, quota=limit_ev)
     if why:
         return None, why
     identity = fingerprint(rec)
     stage_state = tick.state["stages"].get(stage, {})
     core = stage_state.get("hub") or {}
     core_ep = core.get("episode") or {}
-    if core.get("session") == rec.get("session") and core_ep.get("result") != "notified":
+    if (core.get("session") == rec.get("session") and core_ep.get("result") != "notified"
+            and (not limit_ev or core_ep.get("quota_at") == limit_ev["turn_id"])):
         core_next = wd.parse_ts(core_ep.get("next_try_at"))
         if core_next and tick.now < core_next:
             return None, "standalone delivery attempt cooldown; notification-only cooldown is ignored"

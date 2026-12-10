@@ -176,6 +176,8 @@ def wake_guard(stage: str, rec: dict, now: datetime) -> str:
         return "hub registry changed or was retired; wake cancelled"
     if current.get("engine") != "codex" or current.get("host") != "codex-app":
         return "current hub has no confirmed app provenance"
+    if hc.stage_closed(stage):
+        return "stage is closed"
     marker = hc.root() / stage / "do-not-wake.json"
     if marker.exists():
         try:
@@ -229,8 +231,8 @@ def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error
     # Keep even a refusing caller current: the enclosing tick saves it again.
     if "uuid_receipts" in fresh:
         tick.state["uuid_receipts"] = fresh["uuid_receipts"]
-    quota_turn = error["turn_id"] if error and error.get("quota") else None
-    why = receipts.guard(wd, fresh, sid, tick.now, stage=stage, quota_turn=quota_turn)
+    quota = error if error and error.get("quota") else None
+    why = receipts.guard(wd, fresh, sid, tick.now, stage=stage, quota=quota)
     if why:
         return {"ok": False, "how": "notify", "detail": why}
     claimed = None
@@ -239,7 +241,13 @@ def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error
         how = shlex.join([*argv[:3], sid[:8], *argv[4:]])
         if dry_run:
             return {"ok": True, "how": how, "detail": "dry run; no message queued"}
-        claimed = receipts.cli_claim(wd, tick, sid, quota_turn=quota_turn)
+        claimed = receipts.cli_claim(wd, tick, sid, quota_turn=quota["turn_id"] if quota else None)
+        if quota:
+            state = tick.state["stages"].get(stage, {}).get("hub") or {}
+            episode = state.get("episode")
+            if episode and episode.get("quota_at") == quota["turn_id"]:
+                episode["quota_dispatched"] = True
+                wd.save_state(tick.state)
         proc = subprocess.run(argv, cwd=rec.get("cwd") or None, env=hc.child_env(),
                               capture_output=True, text=True, errors="replace", timeout=20)
     except subprocess.TimeoutExpired:
@@ -249,7 +257,7 @@ def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error
                 "detail": f"queue failed: {type(exc).__name__}"}
     # A signal or generic nonzero exit can follow delivery. Only the CLI's
     # accepted-success outcome proves this uncertain receipt can be closed.
-    if proc.returncode == 0 and not quota_turn:
+    if proc.returncode == 0 and not quota:
         receipts.cli_finish(wd, tick, claimed)
     output = (proc.stderr if proc.returncode else proc.stdout).strip().splitlines()
     detail = output[0][:500] if output else f"queue exit {proc.returncode}"

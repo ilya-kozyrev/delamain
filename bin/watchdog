@@ -549,7 +549,7 @@ def detached_dead_turn(meta: dict):
     at = parse_ts(lim.get("at"))
     if at is None:
         return None
-    reset = parse_ts(lim.get("reset_at"))
+    reset = quota_reset.parse_iso(lim.get("reset_at"))
     err = "usage_limit_exceeded" if meta.get("engine") == "codex" else "rate_limit"
     return (at, err, reset + LIMIT_SLACK) if reset else (at, err)
 
@@ -773,8 +773,11 @@ def rule_r1(tick: Tick, stage: str) -> None:
         for meta, _ in ag.dead_candidates(stage):
             tick.say(stage, "R1", f"would write `EXIT {meta['role']}: killed (no result)`")
         return
-    for line in ag.observe_dead(stage):
+    saved = tick.state["stages"][stage].setdefault("r1_observed", {})
+    memo = {role: tuple(key) for role, key in saved.items()}
+    for line in ag.observe_dead(stage, memo):
         tick.say(stage, "R1", f"wrote: {line}")
+    tick.state["stages"][stage]["r1_observed"] = memo
 
 
 def rule_r2(tick: Tick, stage: str, st: dict) -> None:
@@ -918,6 +921,21 @@ def started_copy(out: str):
     return m.group(1) if m else None
 
 
+def claude_wake_guard(stage, rec, observed):
+    now = clock()
+    if (hc.roles_load(stage)["roles"].get("hub") != rec or hc.stage_closed(stage)
+            or quota_reset.active_hold(stage, now) or pending_handoff(stage)):
+        return "hub registration or stage changed"
+    fresh = dead_turn(observed["transcript"])
+    hold = dead_hold(fresh)
+    if hold and hold[0] == "limit":
+        if fresh != observed["dead"] or hold[1] is None or now.astimezone(dt.timezone.utc) < hold[1]:
+            return "current quota failure is held or has changed"
+    elif (expected := dead_hold(observed["dead"])) and expected[0] == "limit":
+        return "quota failure was superseded"
+    return ""
+
+
 def wake_claude(tick: Tick, stage: str, rec: dict, o: dict, text: str) -> dict:
     """`claude stop` when the session is listed (idle), wait until its process has exited, then
     `claude --bg --resume <same id> "<text>"` with no other flag: a background session keeps its own saved options (model, effort, permission mode, remote control), and flags
@@ -957,7 +975,10 @@ def wake_claude(tick: Tick, stage: str, rec: dict, o: dict, text: str) -> dict:
             # a stop's release is told by the process: a row without a pid cannot be told, so it is not stopped at all
             return {"ok": False, "how": how, "detail": "the hub's row has no pid, so a stop's release cannot be told: not stopping"}
         ident = {"pid": pid, "start": proc_start(pid), "session": o["sid"], "at": iso(tick.now)}  # before the stop
-        stop = run([cli.path, "stop", row.get("id") or sid8], 30, cwd)
+        with autopilot.state_lock(stage), hc.roles_lock(stage):
+            if why := claude_wake_guard(stage, rec, o):
+                return {"ok": False, "how": how, "detail": why}
+            stop = run([cli.path, "stop", row.get("id") or sid8], 30, cwd)
         if stop.returncode != 0:
             return {"ok": False, "how": how, "detail": f"claude stop exit {stop.returncode}: {first_line(stop.stderr or stop.stdout)}"}
         hs["stopped"] = ident  # at once, before any re-list: kept until the process is seen gone, a later tick must not resume over it
@@ -975,18 +996,15 @@ def wake_claude(tick: Tick, stage: str, rec: dict, o: dict, text: str) -> dict:
             return {"ok": False, "how": how, "detail": "the hub is listed again (resumed meanwhile): the wake is cancelled"}
     before = {r.get("id") for r in rows}
     with autopilot.state_lock(stage), hc.roles_lock(stage):
-        if (hc.roles_load(stage)["roles"].get("hub") != rec or hc.stage_closed(stage)
-                or quota_reset.active_hold(stage, clock()) or pending_handoff(stage)):
-            return {"ok": False, "how": how, "detail": "hub registration or stage changed"}
-        fresh = dead_turn(o["transcript"])
-        hold = dead_hold(fresh)
+        if why := claude_wake_guard(stage, rec, o):
+            return {"ok": False, "how": how, "detail": why}
+        hold = dead_hold(o["dead"])
         if hold and hold[0] == "limit":
-            if fresh != o["dead"] or hold[1] is None or clock() < hold[1]:
-                return {"ok": False, "how": how, "detail": "current quota failure is held or has changed"}
-            hs["episode"]["quota_dispatched"] = True
+            episode = hs["episode"]
+            if episode.get("quota_dispatched"):
+                return {"ok": False, "how": how, "detail": "quota recovery already dispatched"}
+            episode["quota_dispatched"] = True
             save_state(tick.state)
-        elif o["dead"] and (expected := dead_hold(o["dead"])) and expected[0] == "limit":
-            return {"ok": False, "how": how, "detail": "quota failure was superseded"}
         res = run([cli.path, "--bg", "--resume", o["sid"], text], 90, cwd)
     out = autopilot.clean((res.stdout or "") + "\n" + (res.stderr or ""))
     after = autopilot.list_agents(cli.path, cwd) or []
@@ -1063,27 +1081,23 @@ def rule_hub(tick: Tick, stage: str, st: dict, rec: dict) -> None:
         raw_dead = hold = None
     if quota:
         until = hold[1]
-        if until is None or now < until:
-            reason = (f"not woken before {until.astimezone(hc.TZ):%Y-%m-%d %H:%M %Z}" if until else
+        if until is None or now.astimezone(dt.timezone.utc) < until:
+            local = until.astimezone(hc.TZ) if until else None
+            reason = (f"not woken before {local:%H:%M} ({local:%Y-%m-%d %Z})" if local else
                       "reset unknown; automatic wake paused")
             key = [iso(raw_dead[0]), reason]
             if hs.get("held") != key:
-                if until:
-                    # Include only one journal entry per deadline so progress
-                    # views show the pause without producing a wake line.
-                    reason = f"not woken before {until.astimezone(hc.TZ):%H:%M} ({until.astimezone(hc.TZ):%Y-%m-%d %Z})"
                 tick.say(stage, "R4", f"{tag} hit the usage limit: {reason}")
                 tick.journal(stage, f"{tag} paused on usage limit ({reason})")
                 if not tick.dry:
                     hs["held"] = key
-            if ep and ep.get("result") == "pending" and raw_dead[0] > acted:
+            if ep and ep.get("result") == "pending" and acted and raw_dead[0] > acted:
                 ep["result"] = "held: usage limit"
             return
         if not flag("AGENT_HUB_WATCHDOG_API_ERROR"):
             return
-        if now > until + quota_reset.RECOVERY_WINDOW:
+        if now.astimezone(dt.timezone.utc) > until + quota_reset.RECOVERY_WINDOW:
             return  # do not automatically revive a stale quota episode
-
     if not (hold and hold[0] == "account"):
         hs.pop("blocked", None)  # seen without an account error: a later block is a new episode, whatever this tick does
     if (acted and o["last"] and o["last"] > acted and not quota
@@ -1127,10 +1141,10 @@ def rule_hub(tick: Tick, stage: str, st: dict, rec: dict) -> None:
     if quota:
         # A refusal does not consume any waiting lines. A new refusal opens
         # a new episode; the old wake's backoff and quoted lines do not apply.
-        key = iso(raw_dead[0])
+        key = (o.get("codex_error") or {}).get("turn_id") or iso(raw_dead[0])
         if ep and ep.get("quota_at") != key:
             ep = None
-        if ep and (ep.get("quota_dispatched") or ep.get("result") == "notified" and o["transport"] == "notify"):
+        if ep and (ep.get("quota_dispatched") or (ep.get("result") == "notified" and o["transport"] == "notify")):
             return
     if ep is None:
         ep = hs["episode"] = {"start": iso(now), "attempts": 0, "acted_at": None, "next_try_at": None,
@@ -1349,7 +1363,9 @@ def rule_agents(tick: Tick, stage: str, st: dict, hub_rec: dict | None) -> None:
     hub_role = (hub_meta or {}).get("role")
     ag = tool("agent")
     agents_state = st.setdefault("agents", {})
-    now = tick.now
+    for role in agents_state.keys() - reg.keys():
+        del agents_state[role]
+    now = tick.now.astimezone(dt.timezone.utc)
     for role, rec in sorted(reg.items()):
         if role in ("hub", hub_role) or re.fullmatch(r"hub-\d+", role):
             continue
@@ -1361,7 +1377,7 @@ def rule_agents(tick: Tick, stage: str, st: dict, hub_rec: dict | None) -> None:
             lim = run_data.get("limit_exit")
             if not lim or run_data.get("quota_attempt"):
                 continue
-            reset = parse_ts(lim.get("reset_at"))
+            reset = quota_reset.parse_iso(lim.get("reset_at"))
             at = parse_ts(lim.get("at"))
             hold = reset + LIMIT_SLACK if reset else None
             if not at or at > now or (hold and now > hold + quota_reset.RECOVERY_WINDOW) or ag.task_is_closed(meta):
@@ -1399,6 +1415,13 @@ def run_stage(tick: Tick, stage: str) -> None:
     rec = hc.roles_load(stage)["roles"].get("hub")
     if rec:
         rule_r2(tick, stage, st)
+    if not tick.dry:
+        # Re-read expiry under the writer lock so a fresh quiet marker cannot
+        # be removed by a tick that saw its predecessor expire.
+        if read_marker(stage, tick.now)[1]:
+            with hc.roles_lock(stage):
+                if read_marker(stage, tick.now)[1]:
+                    marker_path(stage).unlink(missing_ok=True)
     if quota_reset.active_hold(stage, tick.now):
         if isinstance(st.get("hub"), dict):
             st["hub"].pop("stall", None)  # a stall after a quiet pause starts a new episode

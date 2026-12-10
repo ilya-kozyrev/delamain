@@ -472,7 +472,7 @@ check "$(resumed)" 1 "R4: the last transcript record is an API error 16 min old,
 python3 - "$R/claude.log" <<'PY'
 import json, sys
 text = [json.loads(l)["argv"] for l in open(sys.argv[1]) if "--resume" in l][0][-1]
-assert "your last turn ended on an API error at" in text and "(rate_limit)" in text and "continue where you stopped" in text, text
+assert "your last turn ended on an API error at" in text and "(overloaded)" in text and "continue where you stopped" in text, text
 PY
 check $? 0 "R4: the text names the error and says to continue where it stopped"
 neg_r4(){  # NAME NUM TRANSCRIPT-ARGS TEXT [ENV]
@@ -620,7 +620,7 @@ bl 0; check "$(resumed)" 1 "R4 loop: the first wake"
 python3 - "$CLAUDE_CONFIG_DIR/projects/p/$B83.jsonl" "$(utc_iso 1)" <<'PY'
 import json, os, sys, datetime as dt
 t = dt.datetime.fromisoformat(sys.argv[2]).replace(tzinfo=dt.timezone.utc)
-rec = {"type": "assistant", "isSidechain": False, "timestamp": t.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "error": "rate_limit",
+rec = {"type": "assistant", "isSidechain": False, "timestamp": t.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "error": "overloaded",
        "isApiErrorMessage": True, "message": {"role": "assistant", "model": "<synthetic>", "content": []}}
 open(sys.argv[1], "a").write(json.dumps(rec) + "\n"); os.utime(sys.argv[1], (t.timestamp(), t.timestamp()))
 PY
