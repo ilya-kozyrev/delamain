@@ -110,7 +110,7 @@ can be woken.
 | R2 | An open owner question past its due time that has a default. | One journal line `[watchdog] @hub OVERDUE Q-… (due …) default: …` per question and due date; a new due date re-arms it. |
 | R3 | The hub is silent (not busy, no activity for 15 min), lines addressed to it have waited 15 min (or a night-queue item has, inside `AGENT_HUB_NIGHT`), and no `jwait` of its own runs; a prompt line (below) wakes a hub known to be idle at the next tick. | Wakes the hub. |
 | R3 stall | Nothing waits for the hub and none of its stage runs: no agent, no `await`, no live `jwait` or alarm (`jwait --until/--for` without a source) of the hub's session on any stage, no grilling with the owner in progress, no open owner question that blocks something, no `watchdog quiet`, no dead turn; the hub has been silent over 2 h, outside `AGENT_HUB_NIGHT` (23:00–08:00 by default). | Wakes the hub once per stall episode: `nothing runs in <stage>: continue the plan, or watchdog quiet --reason …, or roles retire hub`; a hub that cannot be woken: one notification `nothing runs, hub silent N min` (at most every 4 h); a Codex hub is woken or notified by its transport like any hub (a confirmed idle `codex-app` hub with `codex-queue` is woken once). The episode ends when work of the stage ran after the wake (an agent or an `await` started or ended; an answer of the hub alone, or the rewritten metadata of the hub's own headless run, does not end it) or the stage is made quiet. |
-| R4 | A Claude hub whose last turn ended on an API error, a confirmed idle Codex app hub whose last own turn ended with explicit `server_overloaded` or a quota limit with reset evidence, or an active, unretired, non-stopping headless agent (Claude, Codex or agy) whose latest run ended on `LIMIT` with a known reset time, 15 min ago or more. A usage limit is not woken/resumed before the reset plus 5 min; an account error (`verification_required`, `authentication_failed`, `oauth_org_not_allowed`) is never woken. | Wakes the same hub session/thread or resumes the same headless agent via `agent send --resume-reason recovery`, whether or not anything waits; an account error notifies `account blocked` once per episode instead. |
+| R4 | A hub's final API-error turn or a headless executor's recorded usage-limit exit. | Recovery can resume the same session even with no waiting lines. See [Quota recovery](#quota-recovery) for the reset, registration and dispatch checks. Account blocks notify the owner. |
 | R5 | The machine, only when `AGENT_HUB_SPAWN_HOLD_LOAD` is set: the 1-minute load average per core above it. | Writes `<state dir>/spawn-hold.json`; see the load hold below. |
 | R6 | Each engine's plan week ([limit pace](reference.md#limit-pace)), for a stage with a hub that is not quiet. | One journal line `[pace] @hub LIMIT …` per forecast crossing, stage, window and level; the owner is notified once per window projected to run out. Forecast context only: each launch compares fresh remaining weekly quota. |
 | R7 | The machine: the `claude --bg` session of a hub that is retired in this home (`roles retire hub`, or replaced by a successor) and live nowhere on the machine, quiet for `AGENT_HUB_WATCHDOG_WAKE_AFTER` (at least 15 min) and idle. | `claude stop <id>`; a busy or working one is reported once a day in the watchdog's log; see the reaping of retired hubs below. Also a dormant hub idle 2 h (below). |
@@ -162,10 +162,10 @@ The CLI's shared daemon must reach the actual app runtime: Desktop attribution a
 transport. Desktop may use a separate app-server; if the shared-daemon proxy is unavailable or does not know the
 thread, this path stays notify-only. Fake transport controls do not prove live Desktop wake.
 
-Codex R4 accepts persisted `task_complete.error.codex_error_info = server_overloaded` or a quota limit (`usage_limit_exceeded` / `rate_limit_exceeded`) with explicit reset evidence (from `error.message` or `token_count.rate_limits`), with a matching `task_started.turn_id` and `started_at`, from after this thread's creation.
-The bounded tail must be complete. A later user message, started/completed turn or interruption cancels the candidate.
-Before queueing, the watchdog rechecks idle and that the same failed turn remains last. While the reset plus 5 min has not passed, both standalone R3/R4 and `native-plan` hold the thread without waking or queueing. Authentication, `other`/unknown errors, quota errors without reset evidence, bare completion and user-aborted turns remain excluded. CLI 0.160.0's runtime
-`ErrorNotification.willRetry` is not persisted; runtime error notifications alone are not terminal evidence.
+Codex R4 accepts a persisted `task_complete.error` with `server_overloaded` or a quota failure, matched to a
+`task_started` in the same thread by turn ID and start time. A later user message, turn or interruption
+supersedes the failure. Immediately before queueing, the watchdog rechecks idle status and the latest
+failure. Partial rollout tails and runtime error notifications cannot authorize an R4 retry.
 
 The wake text names the number of lines and the time they have waited since, tells the hub to run its digest `jwait` with
 `--since` that time, handle what it shows and follow its NEXT WAIT, and names `watchdog quiet`. After a stop and resume it adds
@@ -173,6 +173,33 @@ that the background commands of the hub's last turn were stopped. It carries no 
 `[agent-hub watchdog]` (the name before the rename, still written for one release because a hub on an older plugin copy
 knows only that form; `[delamain watchdog]` is read the same), which the context-budget hook (both engines) recognises
 as Delamain's own prompt: it does not reset the autopilot's auto-handoff chain the way a prompt typed by the owner does.
+
+### Quota recovery
+
+The stage journal shows the limit pause once with the earliest recovery time or an unknown reset. The
+watchdog waits until five minutes after the latest known reset of the exhausted windows. With an unknown
+reset, R3, R4 and native recovery stay paused. Turning off `AGENT_HUB_WATCHDOG_API_ERROR` disables the
+automatic recovery while preserving the quota hold.
+
+For Codex App, an exhausted window's timestamp from the failed turn takes precedence over textual clock
+times. A bare clock without timezone in App error text is insufficient. Standalone App queueing and the
+app-native claim share a recovery receipt for the failed turn. A quota refusal from an attempted wake
+keeps the previous journal lines eligible for delivery after the new reset.
+
+For headless Claude, Codex and agy, the exit wrapper records the limit on the latest run. A new
+watchdog installation does not replay historical executor log entries. `agent send` and the exit
+wrapper's unread-inbox replay honor the quota hold. The automated send rechecks the registered session
+and run, task closure, stage pause and pending takeover at dispatch. For agy it also checks both Gemini
+usage buckets when available, including a reported zero with no reset. Newer Claude or Codex limit
+records in the same Delamain home hold an older recovery for that engine.
+
+Recovery dispatches at most once for the observed failure. An uncertain dispatch stays fenced. The
+automatic recovery window ends one hour after the earliest eligible wake, so an old limit does not
+revive abandoned work. Claude Desktop and terminal hubs get a quota-specific notification when the
+reset is known. A handoff, retired role, explicit task closure or stage pause prevents an automated
+executor resume. For a registered background Claude hub, use `watchdog quiet` or retire its role to
+record an intentional stop. A raw `claude stop` can leave the same saved job as an unplanned exit.
+
 
 ### Codex app-native bridge
 
