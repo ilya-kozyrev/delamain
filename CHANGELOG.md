@@ -8,6 +8,8 @@
   The hook applies board locks and the process kill guard to commands and terminal input. Dry-run shows the
   shared Gemini quota.
   Task outcomes include run token deltas and user turns. An agy author is ineligible for a Google reviewer.
+- **Docs: where Gemini goes.** The hub reference says when to pick a Neon or Hydrogen worker (a preliminary one-task
+  trial), and the reviewer docs record that Carbon was measured and is not recommended; Neon High stays the default.
 
 ## 1.0.31 — 2026-12-03
 
