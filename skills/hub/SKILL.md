@@ -158,6 +158,7 @@ launch to use. A change smaller than its brief (a typo, a doc line) the hub may 
 - **Host session cards and forks are not a launch mode** (Claude Desktop's `start_session` cards,
   `hand_off_to_session`): autopilot cannot click a card and agent-top cannot see it. Work goes through `agent spawn`,
   an owner decision through `ask add`; a hook refuses them in a hub, the owner's own request for a session passes.
+  Even `user_asked` waits for the owner's Allow: no Desktop start is autonomous (E27–E31).
 
 Every sub-agent brief ends with a call budget: "if not done after N tool calls, stop and return a partial result and
 what is left" (N = 40 for a probe or a read, up to 80 for a wide read-only investigation); ask for ≤ 20 lines
