@@ -13,11 +13,11 @@ accepting a result: a completed turn alone does not establish runtime or tool-pr
 
 | | Foreground sub-agent | Background sub-agent | Headless agent (`agent spawn`) | `claude --bg` session | Cloud session | Desktop session |
 |---|---|---|---|---|---|---|
-| Started by | Agent tool | Agent tool, `run_in_background: true` | `agent spawn` | `claude --bg "<task>"` | `claude --cloud` | the owner or an app tool |
+| Started by | Agent tool | Agent tool, `run_in_background: true` | `agent spawn` | `claude --bg "<task>"` | `claude --cloud` | the owner; an agent only with the owner's click (`start_session`, Agent `isolation: "remote"`, E27–E29) |
 | Runs in | the hub's process; the hub waits | the hub's process; the hub keeps working | its own detached `claude -p` process | the `claude daemon` supervisor | Anthropic's cloud | Claude Desktop |
-| Ends with | its turn | its turn; killed when the hub's process exits (E5) | its turn; survives the hub's exit and handoff | `claude stop`; survives the terminal | its task | the owner |
-| Who can talk to it | nobody while it runs | only the parent session: `SendMessage` to its id (E8) | any session: `agent send` (inbox while alive, resume after) | any local session by name (E14); the owner with `claude attach` | nobody | the owner |
-| What reaches the hub | its whole result | a ~1 KB launch note, a ~0.7 KB completion notice and its result (E4) | one journal status line; the report is a file | nothing unless it writes the journal | a fetched report | nothing |
+| Ends with | its turn | its turn; killed when the hub's process exits (E5) | its turn; survives the hub's exit and handoff | `claude stop`; survives the terminal | its task | the owner (its own process, not the parent's) |
+| Who can talk to it | nobody while it runs | only the parent session: `SendMessage` to its id (E8) | any session: `agent send` (inbox while alive, resume after) | any local session by name (E14); the owner with `claude attach` | nobody | the owner; any local session: `SendMessage` to its `local_…` id starts a turn (E30) |
+| What reaches the hub | its whole result | a ~1 KB launch note, a ~0.7 KB completion notice and its result (E4) | one journal status line; the report is a file | nothing unless it writes the journal | a fetched report | the parent only: a side-sessions note when its turn ends, and what it sends |
 | Visible in | the hub's UI, `agent-top`, the journal (*) | `agent-top` (rows `<parent role>/<id>`), `/tasks`, the journal (*) | `agent-top`, `agent status`, the journal | `claude agents` | the cloud UI | Desktop |
 | Starting context | ~16k tokens (E13) | ~16k tokens | ~27k tokens + the brief footer | as a new session | — | — |
 
@@ -56,6 +56,12 @@ Ask the questions in order; the first "yes" decides. Estimated duration is a hin
 | 5 | Claude: is it a quick, bounded code change — specified, a few files, nothing to push or wait on? | background sub-agent with `isolation: "worktree"`; it commits on its branch, the caller pushes, opens the PR, orders its review (row 1) and runs `await` |
 | 6 | Is it read-only, with a short digest as its answer and nothing external to wait on — and does the hub have nothing else to do until the answer? | foreground sub-agent |
 | 7 | The same, but the hub has other work meanwhile | background sub-agent |
+
+Row 2 is never an autopilot launch. An agent's `start_session` (and an Agent call with `isolation: "remote"`, which
+is the same call) asks the owner "Allow once / Deny" in every permission mode, bypass included, and in a turn the owner
+did not start it blocks until the owner answers (E27–E29). `claude --desktop --resume <id>` puts a CLI session in
+Desktop's sidebar without a click and a `SendMessage` runs its turns, but its tools stop at permission prompts and it
+has no Remote Control (E30, E31): measured, not adopted — the autopilot successor stays a `claude --bg` session.
 
 What a read-only digest is: read a log, check a fact, probe an environment, summarise a file. What row 5 is: a change
 whose design is settled, done in one sitting, that returns its branch, commit and test result in a few lines; when it
@@ -237,7 +243,8 @@ at once with exit 2 and no line.
 
 Each run used a headless `claude -p --model haiku` parent in a temp directory that launched one sub-agent through
 the Agent tool, with a separate journal root (`AGENT_HUB_HOME` for the plugin's tools); every process and background
-session was stopped and removed afterwards.
+session was stopped and removed afterwards. E27–E31: a Claude Desktop session in `bypassPermissions` as the parent,
+Haiku probes, CLI 2.1.346, desktop app 19.9903.1, 2026-12-12.
 
 | # | Behaviour | Evidence |
 |---|---|---|
@@ -267,6 +274,11 @@ session was stopped and removed afterwards.
 | E24 | A `--bg` successor in the default permission mode (`hub succeed`, Haiku, CLI 2.1.285) | it loaded `/delamain:hub` from the prompt and ran the takeover command, then sat at `state: blocked, waitingFor: permission prompt`; with `--settings '{"permissions":{"allow":["Bash(hub takeover:*)",…]}}'` it still asked, because the command held `"$CLAUDE_CODE_SESSION_ID"` (a probe: `Bash(echo:*)` passed `echo hello` and denied `echo "$VAR"`); with `--session self` the takeover ran, and it then asked to `Read` the handoff outside the project; with `additionalDirectories` and `Edit(/<hub home>/**)` it took over, read the handoff and journaled DONE ~20 s after start, no prompt |
 | E25 | Cleaning up | `claude stop <id>` then `claude rm <id>`; with no background session left the transient `claude daemon` exits by itself (`claude daemon status`: not running) |
 | E26 | `claude --bg --remote-control <name> -n <name> --model haiku --worktree <name> "<prompt>"` from a trusted repository's main checkout (CLI 2.1.285) | accepted: `backgrounded · <id> · <name>`; the worktree is `<main checkout>/.claude/worktrees/<name>` on a new branch `worktree-<name>` from the main checkout's HEAD, locked by git while the session runs; `claude agents --json` reports that worktree as `cwd`; the Remote Control link appears as without `--worktree`. A second `--bg --worktree <name>` with the same name does not fail: it joins the existing worktree (two sessions, one `cwd`) — so `hub succeed` picks a free name itself. `claude stop` keeps the worktree ("worktree retained"); `claude rm <id>` refuses while the lock names a live process and, once it exits, removes the worktree and its branch |
+| E27 | `start_session` with `initiation: "user_asked"` from a Desktop session in `bypassPermissions`, in a turn the owner typed | the app asks the owner "Allow Claude to use start session (ccd_session)?" (Allow once / Deny) on every call, bypass included; the Delamain `session_cards` hook is not the source (it only denies, and only in a registered hub). After Allow: a Desktop session nested under the parent with its own process, model and effort as passed, the parent's permission mode inherited (`bypassPermissions`), Remote Control on. A second start in the same turn got the same prompt and nothing else: auto mode's "Unsanctioned Communication" denial does not occur in bypass |
+| E28 | The Agent tool with `isolation: "remote"`, `model: "haiku"`, no `subagent_type` | the app turns it into `start_session` `user_asked` (the same owner prompt; background "The task is the whole brief…"), in a worktree of its own; Delamain's subagent-policy hook let it through. The parent gets "Started session … you get a note here when its turn ends", not a sub-agent result: the answer comes as the child's `SendMessage` and a side-sessions note. Effort was the parent's (high): the call passed none. Whether it outlives the parent's archive was not measured — the start itself needs the owner |
+| E29 | `start_session` `user_asked` in a turn the owner did not start: a session-local one-shot `CronCreate` wake, and a peer's `SendMessage` (twice) | each call showed the owner prompt first, and the turn waited for it (once 6 min); after Allow the app refused: "Not started: The user is working over Remote Control, and a /loop or scheduled job is active in this session, so the app can't tell their messages from the job's". The refusal stayed after the one-shot had fired and `CronList` was empty (no Desktop scheduled task either): a session that has had a job is treated as having one. The host prompt's rule "a turn another session's message or an automated event started → refused" was therefore not isolated; the prompt alone rules the path out for autopilot |
+| E30 | `claude -p --session-id <uuid> --model haiku "<prompt>"`, then `claude --desktop --resume <uuid>` | the first: exit 0, transcript under that id. `--desktop` from the Bash tool (no TTY), with or without redirection: exit 1, "--desktop opens the Claude Desktop app and can't run non-interactively (`--print`, `--sdk-url`, `--init-only`, or redirected output)". Under a pty, `script -q /dev/null claude --desktop --resume <uuid> < /dev/null`: exit 0 in ~1 s, "Opening session <uuid> in Claude Desktop"; the session shows in the sidebar as `local_<uuid>`, no process (`live: false`), not nested, Remote Control off. A `SendMessage` to `local_<uuid>` was delivered ("its turn has started on it") and the session answered a text-only request with no click. The same chain from inside a headless `claude -p` parent, no Desktop session around it: exit 0, same result |
+| E31 | Tool use in a session opened as in E30 | a request needing Bash stopped at a permission prompt (`needs input`, the owner gets the banner), also when the CLI session was created with `--permission-mode bypassPermissions`: the CLI's mode does not carry over, the session takes Desktop's mode for its folder (no `permissions.defaultMode` set). Not measured: Desktop not running; allow rules in the project's settings (the E24 fix for `--bg`) |
 
 Docs and experiment: the docs say a `-p` run waits for background sub-agents "until 10 minutes of continuous idle
 waiting"; in the experiment the sub-agent's own tool calls did not reset that clock (E11). The docs' limits on
