@@ -133,7 +133,8 @@ PY
 check $? 0 "claude-bg post-reset resumed the same session id"
 AGENT_HUB_TZ=Europe/Moscow AGENT_HUB_WATCHDOG_NOW="2026-12-09T19:24:00+03:00" "$B/watchdog" run --stage sbg > "$R/bg3.out"
 check "$(FX claude-calls "$R/claude.log" | grep -c '^resume ')" 1 "same Claude quota episode stays dispatched across ticks"
-check "$(grep -c 'paused on usage limit' "$(journal sbg)")" 1 "one dated quota pause in the stage journal"
+# The tick names the journal by the real day in its own zone (Moscow), which is ahead of the tests' UTC day after 21:00 UTC.
+check "$(cat "$R/sbg/coordinator/work"/journal-*.md | grep -c 'paused on usage limit')" 1 "one dated quota pause in the stage journal"
 
 # Invalid JSON/exit status must leave liveness unknown until a valid
 # retry. Recover the same unlisted job when the second listing succeeds.
