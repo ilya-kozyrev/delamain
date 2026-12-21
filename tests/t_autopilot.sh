@@ -190,6 +190,8 @@ fresh; turn claude-fable-5-2; flagged claude-fable-5-2 claude-opus-4-8; turn cla
 fresh; turn claude-fable-5-2; flagged claude-fable-5-2 claude-opus-4-8; turn claude-opus-4-8; turn claude-sonnet-5-6; turn claude-opus-4-8; inherits opus "fallback: a turn on another model ends it"
 fresh; turn claude-opus-5-6; flagged claude-fable-5-2 claude-opus-5-6 true; turn claude-opus-5-6; inherits opus "fallback: a subagent's record is not the hub's"
 fresh; turn claude-fable-5-2; flagged claude-fable-5-2 claude-opus-4-8; python3 -c 'print("{\"type\":\"user\",\"pad\":\"" + "x"*(5<<20) + "\"}")' >> $TRM; turn claude-opus-4-8; inherits fable "fallback: the record is found outside the transcript's tail"
+fresh; turn claude-fable-5-2; ( unset CLAUDE_CODE_SESSION_ID; AGENT_SESSION_ID=$HUB1 succeed ) > $R/fam.out 2>&1; check "$(call --bg argv | grep -o -- '--model [^ ]*')" "--model fable" "family: a hub known only by AGENT_SESSION_ID"
+fresh; turn claude-fable-5-2; ( unset CLAUDE_CODE_SESSION_ID AGENT_SESSION_ID; HUB_TAG=hub-1 succeed ) > $R/fam.out 2>&1; check "$(call --bg argv | grep -o -- '--model [^ ]*')" "--model fable" "family: no session id in the shell, the registered hub's transcript"
 rm -f $TRM
 setup
 echo '{"AGENT_HUB_SUCCESSOR_MODEL": "sonnet", "AGENT_HUB_SUCCESSOR_PERMISSION_MODE": "acceptEdits"}' > $R/config.json
@@ -715,7 +717,7 @@ TR0=$TR; fresh(){ TR=$R/tr-$1.jsonl; rm -f $TR; usage 1000; cbh PostToolUse Bash
 fresh a; HOOK_EFFORT=xhigh cbh PostToolUse Bash | grep -qF -- '--effort xhigh --permission-mode'; check $? 0 "hook, warn: the printed command carries the effort of the hook input"
 fresh b; HOOK_EFFORT=xhigh AGENT_HUB_SUCCESSOR_EFFORT=low cbh PostToolUse Bash | grep -qF -- '--effort low --permission-mode'; check $? 0 "hook, warn: AGENT_HUB_SUCCESSOR_EFFORT beats the hook input"
 fresh c; ( unset CLAUDE_EFFORT; PATH=$NO_PS:$PATH; HOOK_EFFORT=none cbh PostToolUse Bash ) > $R/h5.out
-grep -qF -- '--permission-mode' $R/h5.out; check $? 0 "hook, warn: an input with no effort and nothing else readable — the command has no --effort"
+grep -qF -- 'hub succeed --stage stage-a --handoff <the draft> --permission-mode' $R/h5.out; check $? 0 "hook, warn: an input with no effort and nothing else readable — the command has no --effort"
 grep -qF 'Your own effort could not be read here' $R/h5.out; check $? 0 "hook, warn: …and the text tells the hub to let \`hub succeed\` read it, or pass --effort"
 fresh d; HOOK_EFFORT=none CLAUDE_CODE_SESSION_ID=$HUB1 CLAUDE_EFFORT=max cbh PostToolUse Bash | grep -qF -- '--effort max --permission-mode'; check $? 0 "hook, warn: no effort in the input — the hook's own environment answers"
 TR=$TR0

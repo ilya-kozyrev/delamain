@@ -400,11 +400,23 @@ def model_family(model: Optional[str]) -> Optional[str]:
     return model if not m or (isinstance(pins, list) and model in pins) else m.group(1)
 
 
+def hub_transcript(record: Optional[dict] = None) -> Optional[Path]:
+    """The transcript of the hub that hands over: this session's, else the registered hub's. A headless hub's shell may
+    know only $AGENT_SESSION_ID, and a Desktop hub is registered by a local_… id next to its CLI session id."""
+    record = record or {}
+    for sid in (os.environ.get("CLAUDE_CODE_SESSION_ID", ""), hc.session_id(), record.get("cli_session_id"),
+                record.get("session")):
+        path = find_transcript(sid) if isinstance(sid, str) and sid else None
+        if path:
+            return path
+    return None
+
+
 def successor_model(given: Optional[str], transcript=None, notes: Optional[list] = None) -> Optional[str]:
     """--model, else the setting (both as given), else the family of the hub's own model."""
     if given or configured_model():
         return given or configured_model()
-    path = transcript or find_transcript(os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+    path = transcript or hub_transcript()
     last = transcript_model(path)
     original = before_fallback(path, last) if last else None
     if original and notes is not None:
@@ -1426,7 +1438,8 @@ def succeed(stage: str, n: int, handoff: Path, model: Optional[str], mode: Optio
                 "Resume the handoff only with actual session model, effort, sandbox and approval settings or owner "
                 "recovery. Do not compact, guess settings, widen access or report a successful transfer.") from None
     else:
-        model = successor_model(model or (retry.get("model") if replace else None), notes=effort_notes)
+        model = successor_model(model or (retry.get("model") if replace else None),
+                                hub_transcript(predecessor), effort_notes)
         if not model:
             raise hc.UsageError("no model for the successor: pass --model (the hub's transcript was not found and "
                                 "AGENT_HUB_SUCCESSOR_MODEL is not set)")
