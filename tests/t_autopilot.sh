@@ -181,7 +181,10 @@ fresh; turn 'claude-opus-5-5[1m]'; inherits 'claude-opus-5-5[1m]' "family: a var
 fresh; turn claude-opus-5-5; echo '{"AGENT_HUB_MODEL_PINS": ["claude-opus-5-5"]}' > $R/config.json; inherits claude-opus-5-5 "family: a pinned id is kept"; rm $R/config.json
 fresh; turn claude-fable-5-2; turn claude-opus-4-8; flagged claude-fable-5-2 claude-opus-4-8; turn claude-opus-4-8; inherits fable "fallback: the successor gets the model of before the safeguard"
 J | grep -q 'model: back to claude-fable-5-2, a safeguard had moved the hub to claude-opus-4-8'; check $? 0 "fallback: the journal says so"
-fresh; turn claude-fable-5-2; flagged claude-fable-5-2 claude-opus-5; turn claude-opus-5; flagged claude-opus-5 claude-opus-4-8; turn claude-opus-4-8; inherits fable "fallback: flagged twice, the first model"
+# the CLI's order: the new model's turns come before the record that explains them
+fresh; turn claude-fable-5-2; turn claude-opus-5; flagged claude-fable-5-2 claude-opus-5; turn claude-opus-5; turn claude-opus-4-8; turn claude-opus-4-8; flagged claude-opus-5 claude-opus-4-8; turn claude-opus-4-8; inherits fable "fallback: flagged twice, the first model"
+fresh; turn claude-fable-5-2; turn claude-opus-5; flagged claude-fable-5-2 claude-opus-5; turn claude-opus-5; turn claude-opus-5-6; turn claude-opus-4-8; flagged claude-opus-5-6 claude-opus-4-8; inherits opus "fallback: a model chosen between two flags is the one restored"
+fresh; turn claude-opus-5-6; flagged ' ' claude-opus-5-6; inherits opus "fallback: a damaged record is ignored"
 fresh; turn claude-fable-5-2; flagged claude-fable-5-2 claude-opus-4-8; turn claude-opus-4-8; typed '"<command-name>/model</command-name>\n<command-args>opus</command-args>"'; turn claude-opus-4-8; inherits opus "fallback: a /model after it is a choice"
 fresh; turn claude-fable-5-2; flagged claude-fable-5-2 claude-opus-4-8; turn claude-opus-4-8; typed '"what does <command-name>/model</command-name> do?"'; turn claude-opus-4-8; inherits fable "fallback: a prompt that only quotes the command is not a choice"
 fresh; turn claude-fable-5-2; flagged claude-fable-5-2 claude-opus-4-8; turn claude-opus-4-8; turn claude-sonnet-5-6; turn claude-opus-4-8; inherits opus "fallback: a turn on another model ends it"
@@ -697,7 +700,7 @@ usage 320000
 AGENT_HUB_AUTO_HANDOFF=off cbh UserPromptSubmit > $R/h0.out; grep -q "delamain:handoff" $R/h0.out && ! grep -q Autopilot $R/h0.out; check $? 0 "hook, autopilot off: the warning stays as today"
 export AGENT_HUB_AUTO_HANDOFF=on AGENT_HUB_STATE_DIR=$R/state
 cbh UserPromptSubmit > $R/h1.out
-grep -qF 'Autopilot is on' $R/h1.out && grep -qF "$BR_BIN/"'hub succeed --stage stage-a --handoff <the draft> --model opus --effort high --permission-mode acceptEdits --cwd /repo/x' $R/h1.out; check $? 0 "hook, warn: autopilot instruction with the exact command (model, effort, mode, cwd)"
+grep -qF 'Autopilot is on' $R/h1.out && grep -qF "$BR_BIN/"'hub succeed --stage stage-a --handoff <the draft> --effort high --permission-mode acceptEdits --cwd /repo/x' $R/h1.out; check $? 0 "hook, warn: autopilot instruction with the exact command (model, effort, mode, cwd)"
 grep -q "plainly where it is: a background Remote Control session; in Claude Desktop it is listed under the repository's address group (for a repository not hosted on github.com a separate group from the folder group), on the phone in the Remote Control list" $R/h1.out; check $? 0 "hook, warn: the instruction tells the hub to say where the successor is"
 grep -qF "$BR_BIN/hub handoff --stage stage-a" $R/h1.out && grep -qF "$BR_BIN/hub succeed --stage stage-a --fallback" $R/h1.out && grep -qF 'next quiet point' $R/h1.out; check $? 0 "hook, warn: the whole procedure at the next quiet point"
 SID=$HUB2 cbh PostToolUse Bash > $R/h2.out; grep -q "delamain:handoff" $R/h2.out && ! grep -q Autopilot $R/h2.out; check $? 0 "hook, warn: a session that is not the hub gets today's warning"
@@ -705,16 +708,16 @@ echo '{"AGENT_HUB_SUCCESSOR_PERMISSION_MODE": "default"}' > $R/config.json; usag
 cbh PostToolUse Bash | grep -qF -- '--permission-mode default --cwd'; check $? 0 "hook, warn: the configured mode wins over the session's"
 rm $R/config.json
 usage 420000
-AGENT_HUB_SUCCESSOR_EFFORT=max cbh PostToolUse Bash | grep -qF -- '--model opus --effort max --permission-mode'; check $? 0 "hook, warn: the printed command carries AGENT_HUB_SUCCESSOR_EFFORT"
+AGENT_HUB_SUCCESSOR_EFFORT=max cbh PostToolUse Bash | grep -qF -- '--effort max --permission-mode'; check $? 0 "hook, warn: the printed command carries AGENT_HUB_SUCCESSOR_EFFORT"
 # the effort of the command comes from the hook input; each case on a transcript that dropped below the threshold first
 # (re-arms the warning, which fires once per level)
 TR0=$TR; fresh(){ TR=$R/tr-$1.jsonl; rm -f $TR; usage 1000; cbh PostToolUse Bash > /dev/null; usage 420000; }
-fresh a; HOOK_EFFORT=xhigh cbh PostToolUse Bash | grep -qF -- '--model opus --effort xhigh --permission-mode'; check $? 0 "hook, warn: the printed command carries the effort of the hook input"
+fresh a; HOOK_EFFORT=xhigh cbh PostToolUse Bash | grep -qF -- '--effort xhigh --permission-mode'; check $? 0 "hook, warn: the printed command carries the effort of the hook input"
 fresh b; HOOK_EFFORT=xhigh AGENT_HUB_SUCCESSOR_EFFORT=low cbh PostToolUse Bash | grep -qF -- '--effort low --permission-mode'; check $? 0 "hook, warn: AGENT_HUB_SUCCESSOR_EFFORT beats the hook input"
 fresh c; ( unset CLAUDE_EFFORT; PATH=$NO_PS:$PATH; HOOK_EFFORT=none cbh PostToolUse Bash ) > $R/h5.out
-grep -qF -- '--model opus --permission-mode' $R/h5.out; check $? 0 "hook, warn: an input with no effort and nothing else readable — the command has no --effort"
+grep -qF -- '--permission-mode' $R/h5.out; check $? 0 "hook, warn: an input with no effort and nothing else readable — the command has no --effort"
 grep -qF 'Your own effort could not be read here' $R/h5.out; check $? 0 "hook, warn: …and the text tells the hub to let \`hub succeed\` read it, or pass --effort"
-fresh d; HOOK_EFFORT=none CLAUDE_CODE_SESSION_ID=$HUB1 CLAUDE_EFFORT=max cbh PostToolUse Bash | grep -qF -- '--model opus --effort max --permission-mode'; check $? 0 "hook, warn: no effort in the input — the hook's own environment answers"
+fresh d; HOOK_EFFORT=none CLAUDE_CODE_SESSION_ID=$HUB1 CLAUDE_EFFORT=max cbh PostToolUse Bash | grep -qF -- '--effort max --permission-mode'; check $? 0 "hook, warn: no effort in the input — the hook's own environment answers"
 TR=$TR0
 for tool in Bash Agent SendMessage; do
   # PreToolUse permits by returning silently, without a JSON decision (context_budget.py).

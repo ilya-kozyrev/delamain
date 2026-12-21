@@ -350,8 +350,10 @@ def before_fallback(path, last: Optional[str]) -> Optional[str]:
     When a safety classifier flags a request, Claude Code re-runs it on an older model, writes a `model_refusal_fallback`
     system record (originalModel, fallbackModel) and the session stays there until somebody picks a model. The records are
     read from the first one on, not from the tail: a session can go on for hours after it. A turn on another model or a
-    `/model` command after the record means that somebody chose, and nothing is undone."""
-    marker, original, fallback = FALLBACK_SUBTYPE.encode(), None, None
+    `/model` command after the record means that somebody chose, and nothing is undone. The CLI writes the new model's
+    turns before the record that explains them, so a turn on a third model is a choice only until a record says
+    otherwise (`left`: the switch that turn seemed to end). Reads the whole transcript: for `hub succeed`, not a hook."""
+    marker, original, fallback, left = FALLBACK_SUBTYPE.encode(), None, None, None
     seen = False
     try:
         with open(path, "rb") as f:
@@ -369,16 +371,22 @@ def before_fallback(path, last: Optional[str]) -> Optional[str]:
                 message = message if isinstance(message, dict) else {}
                 if kind == "system" and o.get("subtype") == FALLBACK_SUBTYPE:
                     was, now = o.get("originalModel"), o.get("fallbackModel")
-                    if isinstance(was, str) and isinstance(now, str) and was and now:
+                    if all(isinstance(x, str) and hc.MODEL_ID_RE.fullmatch(x) for x in (was, now)):
                         # flagged again on the fallback model: still the model of the first switch
-                        original, fallback = (original if original and was == fallback else was), now
+                        if left and left[1:] == (was, now):
+                            original, fallback = left[0], was
+                        original, fallback, left = (original if original and was == fallback else was), now, None
                 elif kind == "assistant":
                     model = message.get("model")
-                    if fallback and isinstance(model, str) and model not in ("", "<synthetic>", fallback):
-                        original = fallback = None
+                    if not isinstance(model, str) or model in ("", "<synthetic>"):
+                        continue
+                    if fallback and model != fallback:
+                        original, fallback, left = None, None, (original, fallback, model)
+                    elif left and model != left[2]:
+                        left = None
                 elif kind == "user" and isinstance(message.get("content"), str) \
                         and message["content"].lstrip().startswith(MODEL_COMMAND):
-                    original = fallback = None
+                    original = fallback = left = None
     except (OSError, TypeError):
         return None
     return original if fallback and fallback == last else None
