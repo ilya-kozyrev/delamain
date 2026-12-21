@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A hub's successor follows its model family, and a safeguard's fallback no longer sticks to the chain.** `hub succeed`
+  and the autopilot's instruction used to pass on the exact id of the hub's last turn: after a release every chain stayed
+  on the old version, and a hub that Claude Code had moved to an older model because a request was flagged handed that
+  model on. Now a plain id becomes its family (`claude-opus-5-5` → `opus`), a flagged session's successor gets the model
+  of before the switch, and the journal says so. `--model` and `AGENT_HUB_SUCCESSOR_MODEL` are used as given;
+  `AGENT_HUB_MODEL_PINS` keeps an id on purpose.
 - **Gemini bench published.** [docs/benchmarks/2026-12-gemini](docs/benchmarks/2026-12-gemini/README.md) holds the
   December 2026 worker trial (score, excess and weighted score per model) and reviewer bench behind the Gemini guidance.
 
