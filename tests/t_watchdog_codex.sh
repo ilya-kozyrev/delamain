@@ -94,8 +94,11 @@ assert 'confirmed idle Codex app hub queues its own thread' in out,out
 tick_now=datetime.now(timezone.utc).replace(second=0,microsecond=0)
 registered['set_at']=(tick_now-timedelta(hours=2)).isoformat()
 hc.roles_save('app-control',{'version':1,'roles':{'hub':registered},'retired':[]})
-journal=hc.journal_path('app-control',tick_now.date());journal.parent.mkdir(parents=True,exist_ok=True)
-journal.write_text(f'- {tick_now-timedelta(minutes=30):%H:%M} [executor] DONE fixture work\n')
+# A journal line carries only HH:MM and belongs to the day of its file: just after midnight UTC the line is yesterday's.
+line_at=tick_now-timedelta(minutes=30)
+for old in hc.work_dir('app-control').glob('journal-*.md'):old.unlink()
+journal=hc.journal_path('app-control',line_at.date());journal.parent.mkdir(parents=True,exist_ok=True)
+journal.write_text(f'- {line_at:%H:%M} [executor] DONE fixture work\n')
 mode('idle');before_calls=len(calls())
 out=command('watchdog','run','--stage','app-control',extra={'AGENT_HUB_WATCHDOG_NOW':tick_now.isoformat(),'AGENT_HUB_NOTIFY_LOCAL':'off'})
 assert len(calls())==before_calls+1 and calls()[-1][1:3]==['--thread',sid],(out,calls())

@@ -55,6 +55,9 @@ check "$(count sst < "$R/notify.log")" 0 "stall: …and no notification (the wak
 spawn sst
 tick sst 490; check "$(resumed)" 1 "stall: an agent of the stage runs → the episode ends, no wake"
 "$B/agent" stop --stage sst w1 > /dev/null 2>&1
+# `agent stop` writes meta.json at the real time; move it to the tick's clock, or after the fake `done` time of the wake
+# below (real time later than about 20:15 UTC) it reads as work that ran since, and every tick starts a new episode.
+FX_NOW=$(at 492) FX age "$R/sst/agents/w1/meta.json" 0
 tick sst 495; check "$(resumed)" 2 "stall: …when nothing runs again, a new episode wakes it once more"
 tick sst 500; check "$(resumed)" 2 "stall: …once"
 

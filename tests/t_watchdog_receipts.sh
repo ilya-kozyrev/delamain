@@ -28,12 +28,18 @@ for sid in (a,b):
  p.write_text(json.dumps({'type':'session_meta','timestamp':(now-timedelta(hours=3)).isoformat(),
                           'payload':{'id':sid}})+'\n')
  os.utime(p,((now-timedelta(hours=1)).timestamp(),)*2)
+# A journal line carries only HH:MM and belongs to the day of its file: just after midnight UTC an aged line goes into
+# yesterday's journal, or the tick reads it as written later today.
+def journals(stage):return sorted(hc.work_dir(stage).glob('journal-*.md'))
+def jline(stage,minutes,text):
+ t=now-timedelta(minutes=minutes);p=hc.journal_path(stage,t.date());p.parent.mkdir(parents=True,exist_ok=True)
+ with p.open('a') as f:f.write(f'- {t:%H:%M} [executor] {text}\n')
 def register(stage,sid,**extra):
  rec={'session':sid,'cli_session_id':sid,'engine':'codex','host':'codex-app','kind':'cli','tag':'hub-1',
       'set_at':(now-timedelta(hours=2)).isoformat(),'cwd':str(root),**extra}
  hc.roles_save(stage,{'roles':{'hub':rec},'retired':[]})
- p=hc.journal_path(stage,now.date());p.parent.mkdir(parents=True,exist_ok=True)
- p.write_text(f'- {now-timedelta(minutes=30):%H:%M} [executor] DONE pending fixture work\n')
+ for p in journals(stage):p.unlink()
+ jline(stage,30,'DONE pending fixture work')
  return rec
 def candidate(stage):
  cr.INDEX.checked=None
@@ -63,8 +69,7 @@ assert saved['uuid_receipts'][b]['attempt']==receipt_b['attempt']
 assert not candidate('elsewhere')[0],'A was erased by B claim'
 print('PASS A unknown -> B claim retains A UUID hold in another stage')
 future=now+timedelta(hours=2);clock(future)
-j=hc.journal_path('elsewhere',now.date())
-with j.open('a') as f:f.write(f'- {now-timedelta(minutes=20):%H:%M} [executor] DONE changed work\n')
+jline('elsewhere',20,'DONE changed work')
 register('elsewhere',a,title='replacement registry for the same UUID')
 os.utime(paths[a],((now+timedelta(minutes=1)).timestamp(),)*2)
 assert not candidate('elsewhere')[0]
