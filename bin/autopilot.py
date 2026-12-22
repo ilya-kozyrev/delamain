@@ -16,7 +16,8 @@ sessions or choose their permission mode):
   AGENT_HUB_AUTO_HANDOFF               off | on (default off)
   AGENT_HUB_AUTO_HANDOFF_CHAIN         automatic handoffs in a row without the owner (default 10; 0 = never)
   AGENT_HUB_SUCCESSOR_ENGINE           inherit the selected engine, or claude | codex
-  AGENT_HUB_SUCCESSOR_MODEL            the successor's model (default: the hub's own, from its transcript)
+  AGENT_HUB_SUCCESSOR_MODEL            the successor's model (default: the family of the hub's own model, from its
+                                       transcript: `opus`, not `claude-opus-5-5`; AGENT_HUB_MODEL_PINS keeps an id)
   AGENT_HUB_SUCCESSOR_EFFORT           the Claude successor's effort: low | medium | high | xhigh | max (default: the hub's
                                        own, read from its session by bin/session_effort.py — `hub effort` shows it and
                                        its source; when it cannot be read `hub succeed` refuses, it never guesses)
@@ -337,9 +338,90 @@ def transcript_model(path) -> Optional[str]:
     return None
 
 
-def successor_model(given: Optional[str], transcript=None) -> Optional[str]:
-    return given or configured_model() or transcript_model(
-        transcript or find_transcript(os.environ.get("CLAUDE_CODE_SESSION_ID", "")))
+FALLBACK_SUBTYPE = "model_refusal_fallback"
+MODEL_COMMAND = "<command-name>/model</command-name>"
+# A plain version of a family ("claude-opus-5-5", "claude-haiku-4-5-20251001"); a variant ("…[1m]", "…@20250929") is not.
+PLAIN_VERSION_RE = re.compile(r"claude-(%s)-\d+(?:-\d+)*" % "|".join(hc.MODEL_ALIASES))
+
+
+def before_fallback(path, last: Optional[str]) -> Optional[str]:
+    """The model the session ran on before a safeguard moved it to `last`, else None.
+
+    When a safety classifier flags a request, Claude Code re-runs it on an older model, writes a `model_refusal_fallback`
+    system record (originalModel, fallbackModel) and the session stays there until somebody picks a model. The records are
+    read from the first one on, not from the tail: a session can go on for hours after it. A turn on another model or a
+    `/model` command after the record means that somebody chose, and nothing is undone. The CLI writes the new model's
+    turns before the record that explains them, so a turn on a third model is a choice only until a record says
+    otherwise (`left`: the switch that turn seemed to end). Reads the whole transcript: for `hub succeed`, not a hook."""
+    marker, original, fallback, left = FALLBACK_SUBTYPE.encode(), None, None, None
+    seen = False
+    try:
+        with open(path, "rb") as f:
+            for line in f:
+                seen = seen or marker in line
+                if not seen or not (marker in line or b'"assistant"' in line or MODEL_COMMAND.encode() in line):
+                    continue
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(o, dict) or o.get("isSidechain") is True:
+                    continue
+                kind, message = o.get("type"), o.get("message")
+                message = message if isinstance(message, dict) else {}
+                if kind == "system" and o.get("subtype") == FALLBACK_SUBTYPE:
+                    was, now = o.get("originalModel"), o.get("fallbackModel")
+                    if all(isinstance(x, str) and hc.MODEL_ID_RE.fullmatch(x) for x in (was, now)):
+                        # flagged again on the fallback model: still the model of the first switch
+                        if left and left[1:] == (was, now):
+                            original, fallback = left[0], was
+                        original, fallback, left = (original if original and was == fallback else was), now, None
+                elif kind == "assistant":
+                    model = message.get("model")
+                    if not isinstance(model, str) or model in ("", "<synthetic>"):
+                        continue
+                    if fallback and model != fallback:
+                        original, fallback, left = None, None, (original, fallback, model)
+                    elif left and model != left[2]:
+                        left = None
+                elif kind == "user" and isinstance(message.get("content"), str) \
+                        and message["content"].lstrip().startswith(MODEL_COMMAND):
+                    original = fallback = left = None
+    except (OSError, TypeError):
+        return None
+    return original if fallback and fallback == last else None
+
+
+def model_family(model: Optional[str]) -> Optional[str]:
+    """The alias of a plain version id, so that a chain of hubs follows new releases instead of repeating the first hub's
+    version. An id listed in AGENT_HUB_MODEL_PINS, a variant and any other value stay as they are."""
+    m = PLAIN_VERSION_RE.fullmatch(model or "")
+    pins = hc.setting_json("AGENT_HUB_MODEL_PINS", []) if m else []
+    return model if not m or (isinstance(pins, list) and model in pins) else m.group(1)
+
+
+def hub_transcript(record: Optional[dict] = None) -> Optional[Path]:
+    """The transcript of the hub that hands over: this session's, else the registered hub's. A headless hub's shell may
+    know only $AGENT_SESSION_ID, and a Desktop hub is registered by a local_… id next to its CLI session id."""
+    record = record or {}
+    for sid in (os.environ.get("CLAUDE_CODE_SESSION_ID", ""), hc.session_id(), record.get("cli_session_id"),
+                record.get("session")):
+        path = find_transcript(sid) if isinstance(sid, str) and sid else None
+        if path:
+            return path
+    return None
+
+
+def successor_model(given: Optional[str], transcript=None, notes: Optional[list] = None) -> Optional[str]:
+    """--model, else the setting (both as given), else the family of the hub's own model."""
+    if given or configured_model():
+        return given or configured_model()
+    path = transcript or hub_transcript()
+    last = transcript_model(path)
+    original = before_fallback(path, last) if last else None
+    if original and notes is not None:
+        notes.append(f"model: back to {original}, a safeguard had moved the hub to {last}")
+    return model_family(original or last)
 
 
 def hub_effort(data: dict) -> Optional[str]:
@@ -1356,7 +1438,8 @@ def succeed(stage: str, n: int, handoff: Path, model: Optional[str], mode: Optio
                 "Resume the handoff only with actual session model, effort, sandbox and approval settings or owner "
                 "recovery. Do not compact, guess settings, widen access or report a successful transfer.") from None
     else:
-        model = successor_model(model or (retry.get("model") if replace else None))
+        model = successor_model(model or (retry.get("model") if replace else None),
+                                hub_transcript(predecessor), effort_notes)
         if not model:
             raise hc.UsageError("no model for the successor: pass --model (the hub's transcript was not found and "
                                 "AGENT_HUB_SUCCESSOR_MODEL is not set)")

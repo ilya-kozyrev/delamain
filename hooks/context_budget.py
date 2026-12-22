@@ -1050,7 +1050,9 @@ def handle(data, hc, state_dir, key, writable=True):
         # exceed this hook's fail-open deadline. Leave cwd unresolved in its recovery command; the
         # canonical succeed handler still resolves/validates it. Owner/post-tool instructions enrich it.
         try:
-            model = ap.successor_model(None, path)
+            # Only a configured model is printed: `hub succeed` works out the hub's own when it runs. Printed here, it
+            # would be an explicit choice made too early, and reading it takes the whole transcript, in a hook with a deadline.
+            model = ap.configured_model()
             mode = ap.configured_mode() or data.get("permission_mode") or None
             effort = ap.configured_effort() or ap.hub_effort(data)
             successor_engine = hc.setting("AGENT_HUB_SUCCESSOR_ENGINE")

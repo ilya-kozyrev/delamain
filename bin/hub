@@ -2751,7 +2751,7 @@ def main(argv: list) -> int:
     sc = sub.add_parser("succeed", parents=[stage_opt], help="start the successor of an automatic handoff (autopilot)")
     sc.add_argument("--handoff", help="the filled handoff draft")
     sc.add_argument("--allow-todo", action="store_true", help="start the successor although § 0–2 of the handoff still hold TODO")
-    sc.add_argument("--model", help="the successor's model (default: AGENT_HUB_SUCCESSOR_MODEL, else the hub's own)")
+    sc.add_argument("--model", help="the successor's model (default: AGENT_HUB_SUCCESSOR_MODEL, else the family of the hub's own)")
     sc.add_argument("--effort", choices=tuple(dict.fromkeys(hc.EFFORTS + engines.CODEX_EFFORTS)),
                     help="the successor's effort (default: AGENT_HUB_SUCCESSOR_EFFORT, else this hub's own effort, read "
                          "from its session — see `hub effort`; refused when that cannot be read)")
