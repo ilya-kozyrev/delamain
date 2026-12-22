@@ -106,7 +106,8 @@ check "$(runs sd)" 1 "R3 detached: the hub has run once so far"
 check "$(tick)" 0 "R3 detached: tick exits 0"
 check "$(runs sd)" 2 "R3 detached: a line 16 min old, hub silent, no waiter → resumed once (agent send)"
 grep -q "\[watchdog\] woke hub-3 (agent send --stage sd hub-3, attempt 1): 1 lines waiting since" "$(J sd)"; check $? 0 "R3 detached: the record line names the transport"
-grep -q "\[cli\] @hub-3 (session resumed, pid [0-9]*) \[agent-hub watchdog\] sd: 1 journal lines addressed to you have waited since [0-9:]* and no jwait of yours is running\. Run your digest jwait with --since [0-9:]*, handle what it shows, and follow its NEXT WAIT\. Each line wakes you once; the lines: - [0-9:]* \[exec-1\] done the thing is finished\. Stop these wake-ups: watchdog quiet --stage sd --reason" "$(J sd)"  # rename:keep: the wake prefix stays on the former name for one release
+# just after midnight the line is yesterday's, and the wake text then gives the date too (--since 2026-01-01T23:59)
+grep -q "\[cli\] @hub-3 (session resumed, pid [0-9]*) \[agent-hub watchdog\] sd: 1 journal lines addressed to you have waited since \([0-9-]*T\)\{0,1\}[0-9:]* and no jwait of yours is running\. Run your digest jwait with --since \([0-9-]*T\)\{0,1\}[0-9:]*, handle what it shows, and follow its NEXT WAIT\. Each line wakes you once; the lines: - [0-9:]* \[exec-1\] done the thing is finished\. Stop these wake-ups: watchdog quiet --stage sd --reason" "$(J sd)"  # rename:keep: the wake prefix stays on the former name for one release
 check $? 0 "R3 detached: the hub got the wake text (digest jwait --since, the lines themselves, one waiter, quiet)"
 grep -q "\[delamain watchdog\]" "$(J sd)"; check $? 1 "rename: the wake prefix written now is the former name, not the new form (a hub on an older plugin copy reads only it)"
 tick > /dev/null; check "$(runs sd)" 2 "R3 safety: a second tick in the same episode wakes no second time"
@@ -639,7 +640,7 @@ AGENT_HUB_NOTIFY_CMD="[\"$FB/remotecmd\",\"--data\",\"{message}\"]" WD run --sta
 grep -q "delamain: spr — hub silent [0-9]* min, 1 lines waiting" "$R/notify.log"; check $? 0 "privacy: the local notification carries the stage name, minutes and the count"
 grep -q "^remote: --data delamain: spr — hub silent [0-9]* min, 1 lines waiting$" "$R/remote.log"; check $? 0 "privacy: …and so does the remote one (the {message} placeholder replaced)"
 leaks=$(cat "$R/notify.log" "$R/remote.log" | grep -c -e needle -e "$D2" -e "$D2CLI" -e 'hub-5' -e '/'); check "$leaks" 0 "privacy: no line text, question text, session id, tag or path in any notification"
-grep -q needle-zq41 "$(J spr)"; check $? 0 "privacy control: the secret text is in the journal, so the grep above could have found it"
+cat "$R"/spr/coordinator/work/journal-*.md | grep -q needle-zq41; check $? 0 "privacy control: the secret text is in the journal, so the grep above could have found it"
 
 # ---------------------------------------------------------------- dry run: a plan, and nothing written
 mk_dhub sdr; FX jline sdr 16 "[exec-1] DONE a line for the dry run"

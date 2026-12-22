@@ -15,9 +15,14 @@ caller='cccccccc-3333-4333-8333-333333333333';other='bbbbbbbb-2222-4222-8222-222
 now=datetime.now(timezone.utc).replace(second=0,microsecond=0)
 rec={'session':sid,'cli_session_id':sid,'engine':'codex','host':'codex-app','kind':'cli','tag':'hub-1',
      'set_at':(now-timedelta(hours=2)).isoformat(),'cwd':str(root)}
+# A journal line carries only HH:MM and belongs to the day of its file: just after midnight UTC an aged line goes into
+# yesterday's journal, or the tick reads it as written later today.
+def journals(stage):return sorted(hc.work_dir(stage).glob('journal-*.md'))
+def jline(stage,minutes,text):
+ t=now-timedelta(minutes=minutes);p=hc.journal_path(stage,t.date());p.parent.mkdir(parents=True,exist_ok=True)
+ with p.open('a') as f:f.write(f'- {t:%H:%M} [executor] {text}\n')
 hc.roles_save('native',{'roles':{'hub':rec},'retired':[]})
-journal=hc.journal_path('native',now.date());journal.parent.mkdir(parents=True,exist_ok=True)
-journal.write_text(f'- {now-timedelta(minutes=30):%H:%M} [executor] DONE fixture report\n')
+jline('native',30,'DONE fixture report')
 code=Path(os.environ['CODEX_HOME']);(code/'sessions').mkdir()
 rollout=code/'sessions/rollout-native.jsonl'
 rollout.write_text(json.dumps({'type':'session_meta','timestamp':rec['set_at'],'payload':{'id':sid,'source':'vscode'}})+'\n')
@@ -43,8 +48,8 @@ assert set(c)=={'stage','session','fingerprint','reason','waiting_since','count'
 assert 'busy' not in c and not calls.exists()
 assert 'fixture report' not in c['message']
 hc.roles_save('same-thread',{'roles':{'hub':rec},'retired':[]})
-other_journal=hc.journal_path('same-thread',now.date());other_journal.parent.mkdir(parents=True,exist_ok=True)
-other_journal.write_text(journal.read_text())
+hc.work_dir('same-thread').mkdir(parents=True,exist_ok=True)
+for p in journals('native'):(hc.work_dir('same-thread')/p.name).write_text(p.read_text())
 same=run('native-plan','--json','--stage','same-thread')[0]
 assert len(run('native-plan','--json'))==1,'cross-stage UUID dedup'
 print('PASS native plan is read-only, never probes CLI/infers idle, and ignores standalone notification cooldown')
@@ -58,8 +63,8 @@ assert run('native-plan','--json','--stage','same-thread')==[]
 assert plan()['candidates']==[]
 run(*claim_args,ok=False)
 assert run('native-plan','--json','--stage','native',extra={'AGENT_HUB_WATCHDOG_NOW':(now+timedelta(hours=2)).isoformat()})==[]
-original_journal=journal.read_text()
-with journal.open('a') as f:f.write(f'- {now-timedelta(minutes=20):%H:%M} [executor] DONE another work item\n')
+original={p:p.read_text() for p in journals('native')}
+jline('native',20,'DONE another work item')
 future={'AGENT_HUB_WATCHDOG_NOW':(now+timedelta(hours=2)).isoformat()}
 assert run('native-plan','--json','--stage','native',extra=future)==[],'new work alone released unknown delivery'
 hc.roles_save('native',{'roles':{'hub':{**rec,'title':'re-registered same UUID'}},'retired':[]})
@@ -73,7 +78,10 @@ original_rollout=rollout.read_text()
 with rollout.open('a') as f:f.write(json.dumps(progress)+'\n')
 os.utime(rollout,(now.timestamp()+60,now.timestamp()+60))
 assert run('native-plan','--json','--stage','native',extra=future),'actual recipient turn progress did not release unknown hold'
-rollout.write_text(original_rollout);os.utime(rollout,(ago,ago));journal.write_text(original_journal)
+rollout.write_text(original_rollout);os.utime(rollout,(ago,ago));
+for p in journals('native'):
+ if p in original:p.write_text(original[p])
+ else:p.unlink()
 print('PASS UUID-wide unknown hold survives new work, expired backoff, re-registration and file touch; only own-turn progress releases it')
 print('PASS app-only claim records unknown BEFORE transport and blocks a duplicate even without ack')
 ack_args=['native-ack',*base,'--attempt',attempt['attempt'],'--outcome','sent']
@@ -115,10 +123,11 @@ for path,value in ((root/'native/do-not-wake.json',{'until':None,'reason':'fixtu
                    (root/'native/auto-handoff.json',{'pending':{'id':other}})):
  path.write_text(json.dumps(value));run(*skip_ack,ok=False);path.unlink()
 run(*skip_ack);assert plan()['candidates']==[]
-with journal.open('a') as f:f.write(f'- {now-timedelta(minutes=20):%H:%M} [executor] DONE new fixture work\n')
+jline('native',20,'DONE new fixture work')
 assert plan()['candidates'][0]['fingerprint']!=c['fingerprint']
 print('PASS quiet/pending refuse ack; completed-skip suppresses only stale fingerprint and new work re-arms')
-journal.write_text('');assert plan()['candidates']==[];run(*claim_args,ok=False)
+for p in journals('native'):p.write_text('')
+assert plan()['candidates']==[];run(*claim_args,ok=False)
 print('PASS replaced/retired/unknown host, quiet, pending and consumed work never claim or ack stale identity')
 # Local R4 evidence is a candidate, never native idle proof.
 start=int((now-timedelta(minutes=70)).timestamp())
