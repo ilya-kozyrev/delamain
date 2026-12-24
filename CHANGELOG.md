@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.33 — 2026-12-25
+
 - **Lessons written as bullets are read.** One stage kept 42 of its 139 lessons as `- **L-079 (proposed, hub-35)** — …` and most
   verdicts as `- L-127 — verdict: …` or a paragraph per shift; none of them reached the digest or a promotion. They do now, and
   the takeover digest names ids it cannot read. `hurt by omission`, `hurt by absence` and `hurt again` no longer retire a lesson:
@@ -29,6 +31,10 @@
   `AGENT_HUB_MODEL_PINS` keeps an id on purpose.
 - **Gemini bench published.** [docs/benchmarks/2026-12-gemini](docs/benchmarks/2026-12-gemini/README.md) holds the
   December 2026 worker trial (score, excess and weighted score per model) and reviewer bench behind the Gemini guidance.
+- **Watchdog tests no longer depend on the time of day.** CI went red in the UTC evening and just after midnight: the
+  `t_watchdog*` fixtures wrote a line "30 minutes ago" into today's journal, read the journal of the UTC date while the
+  tick named it by its own zone, and mixed real time with the tick's fake clock. Tests only; `bin/watchdog` is unchanged
+  by this fix.
 
 ## 1.0.32 — 2026-12-10
 
