@@ -114,6 +114,9 @@ HUB_WIDE_KEYS += ("AGENT_HUB_REASON_MODELS", "AGENT_HUB_REASON_POLICY", "AGENT_H
 # The scan guard (hooks/scan_guard.py) protects the machine's owner from macOS privacy prompts: a cloned repository must
 # not switch it off, so it is the hub home's (and the environment's) to set.
 HUB_WIDE_KEYS += ("AGENT_HUB_SCAN_GUARD", "AGENT_HUB_SCAN_ESCAPE")
+# The environment guard (hooks/env_guard.py) protects the tokens of other stages: likewise not a repository's to switch.
+HUB_WIDE_KEYS += ("AGENT_HUB_ENV_GUARD",)
+BOOL_KEYS += ("AGENT_HUB_ENV_GUARD",)
 BOOL_KEYS += ("AGENT_HUB_CONTEXT_BUDGET", "AGENT_HUB_POLL_GUARD", "AGENT_HUB_DELEGATION", "AGENT_HUB_SCAN_GUARD")
 # Autopilot (bin/autopilot.py): hub home only — a cloned repository must not start background sessions or choose their
 # permission mode.

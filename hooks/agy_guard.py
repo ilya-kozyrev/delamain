@@ -11,6 +11,7 @@ import json
 import sys
 
 import board_locks
+import env_guard
 import kill_guard
 
 TERMINAL_TOOLS = ("send_command_input", "manage_task")
@@ -50,7 +51,7 @@ def decide(event):
     if board_locks.WARNINGS:
         print("board_locks: " + " ".join(board_locks.WARNINGS), file=sys.stderr)
         return reason or "Delamain could not load the applicable board lock rules"
-    return reason or kill_guard.decide(shell)
+    return reason or kill_guard.decide(shell) or env_guard.decide(shell)
 
 
 if __name__ == "__main__":

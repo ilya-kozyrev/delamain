@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`pueue status --json` needs a field filter.** pueue keeps the environment of every queued task and its JSON prints it:
+  on 13.12 one raw call put the tokens of other stages into a hub's context. The new hook `env_guard.py` (Claude Code,
+  Codex, agy) refuses the JSON unless the next stage of the pipe names the fields it prints; the refusal shows one.
+  `AGENT_HUB_ENV_GUARD=off` in the hub home turns it off.
 - **`watchdog quiet` cannot lose a question.** It requires an end (`--for 8h` or `--until …`; without one it exits 2), and
   a QUESTION or URGENT line of another stage's hub wakes a quiet hub while the pause goes on. On 16.12 a pause without an
   end held two questions for about 22 hours. Markers already written without an end stay in force, are listed "with no
