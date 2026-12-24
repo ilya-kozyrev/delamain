@@ -811,5 +811,39 @@ PY
 check $? 0 "lessons as bullets and shift verdicts are read; hurt by omission, by absence and again are not; unread ids are named"
 $B/hub takeover --stage stage-a --session $HUB2 --handoff $C/off-filled.md --dry-run > $R/bullet.out 2>&1
 grep -q 'ATTENTION: 2 lesson ids not read' $R/bullet.out; check $? 0 "the takeover digest warns about them"
+# a promotion is read back: a bullet lesson (one line or several) gets the word in its own parentheses, nothing else in
+# it changes, and the 2nd and 3rd takeover promote nothing and leave both files byte for byte (review of #208)
+mkdir -p $R/stage-p
+python3 - $B $R/stage-p <<'PY'
+import importlib.machinery, importlib.util, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+loader = importlib.machinery.SourceFileLoader("hubcmd", sys.argv[1] + "/hub")
+hub = importlib.util.module_from_spec(importlib.util.spec_from_loader("hubcmd", loader)); loader.exec_module(hub)
+d = Path(sys.argv[2]); les, rules = d / "lessons.md", d / "hub-rules.md"
+one = "- **L-080 (proposed, hub-35).** Three MRs shared files. Lesson: fix the merge order at launch.\n"
+many = ("- **L-079 (proposed, hub-35, 03.12)** — a review of a cached value found two blockers. Lesson: when a value is reused,\n"
+        "  name the moment it must be true.\n")
+head = "## L-001 — heading form (control)\n- status: proposed\n- lesson: do the heading thing.\n"
+verdicts = "\n## hub-56 — verdicts\n" + "".join(
+    f"- {lid} — verdict: helped (hub-{n}): a.\n" for lid in ("L-001", "L-079", "L-080") for n in (56, 57))
+before = "# Lessons — stage-p\n\n" + head + "\n" + many + one + verdicts
+les.write_text(before, encoding="utf-8"); rules.write_text("# Rules\n", encoding="utf-8")
+got = hub.promote_lessons("stage-p", "hub-60", False)
+assert got == (["L-001", "L-079", "L-080"], [], []), got
+text, ruled = les.read_bytes(), rules.read_bytes()
+status = {e[0]: e[2] for e in hub.lessons_entries("stage-p")}
+assert status == {"L-001": "promoted", "L-079": "promoted", "L-080": "promoted"}, status
+now = les.read_text(encoding="utf-8")
+assert many.replace("(proposed", "(promoted") in now and one.replace("(proposed", "(promoted") in now, now
+line = next(l for l in now.splitlines(keepends=True) if l.startswith("- status: promoted"))   # the heading entry's
+assert now.replace(line, "- status: proposed\n").replace("(promoted, ", "(proposed, ").replace("(promoted, ", "(proposed, ") == before, now
+assert "name the moment it must be true. (L-079, lessons.md, auto)" in rules.read_text(encoding="utf-8"), rules.read_text()
+for tag in ("hub-61", "hub-62"):
+    got = hub.promote_lessons("stage-p", tag, False)
+    assert got == ([], [], []), (tag, got)
+    assert les.read_bytes() == text and rules.read_bytes() == ruled, (tag, les.read_text(), rules.read_text())
+PY
+check $? 0 "promotion of a bullet lesson is read back: three rounds promote it once and only the word in its parentheses changes"
 cp $R/lessons.keep $L
 exit $fail

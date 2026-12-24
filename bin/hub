@@ -727,7 +727,10 @@ def planned_promotion(stage: str, tag: str, snap: tuple, rules_path: Path) -> tu
                         "lesson in lessons.md by hand, or retire or merge a line there)")
             continue
         rules = candidate
-        if e[7]:
+        head = lines[e[6] - 1]
+        if LESSON_BULLET_RE.match(head.rstrip("\r\n")):   # a bullet's status is the word in its parentheses; a
+            lines[e[6] - 1] = re.sub(rf"(\*\*{e[0]}\s*\(\s*)[A-Za-z-]+", r"\g<1>promoted", head, count=1)   # status line
+        elif e[7]:   # under its first line would not be read back and would cut a wrapped rule in two
             lines[e[7] - 1] = status
         else:   # no `- status:` line: one goes right under the heading
             lines[e[6] - 1] = lines[e[6] - 1].rstrip("\n") + "\n" + status
@@ -738,7 +741,7 @@ def planned_promotion(stage: str, tag: str, snap: tuple, rules_path: Path) -> tu
 def promote_lessons(stage: str, tag: str, dry_run: bool) -> tuple:
     """Promote every promotable lesson of <stage>/lessons.md (helped from LESSON_PROMOTE_AT shifts, no hurt): its whole
     line in the `## Promoted lessons` section of <stage>/hub-rules.md and the entry's status `promoted: hub-rules.md
-    DATE hub-N`; first, the rule line of a lesson that got a `hurt` (or a written `retired`) leaves the section. Returns
+    DATE hub-N` (a bullet entry: the word in its parentheses becomes `promoted`); first, the rule line of a lesson that got a `hurt` (or a written `retired`) leaves the section. Returns
     ([ids promoted, or that would be on a dry run], [ids left promotable, with why], [ids whose line left]). Never
     raises: a takeover does not stop on it.
     Both files have other writers and no lock (a hub that still runs may append a `hurt` verdict by hand), so the plan

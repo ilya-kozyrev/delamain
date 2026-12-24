@@ -64,7 +64,9 @@ The hub derives the status from the verdict lines (`hub takeover` reads them; no
 `<hub home>/<stage>/hub-rules.md` (created when absent): the cue, the whole lesson and the source id, e.g.
 `- handing a ready MR to merge-coord: send … (L-003, lessons.md, auto)`; a lesson is never cut. The entry's first `- status:` line becomes
 `- status: promoted: hub-rules.md DATE hub-N (hub takeover)` (one is added under the heading when it has none), and
-the takeover's start line in the journal names the ids. Before planning, read the new lines:
+the takeover's start line in the journal names the ids. In an entry written as one bullet the status is the word in its
+parentheses: the takeover turns `(proposed, hub-4)` into `(promoted, hub-4)` and changes nothing else; where this page
+says to replace a `- status:` line, change that word there. Before planning, read the new lines:
 
 1. A line that reads badly: reword it in place, never longer (the `handoff_size` hook refuses a section over 4 KiB);
    keep its `(L-…, lessons.md, auto)` tail, so that a later `hurt` takes it back.
