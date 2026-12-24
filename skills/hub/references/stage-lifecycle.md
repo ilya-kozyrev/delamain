@@ -163,7 +163,7 @@ HH:MM …` and the lines themselves (each wakes you once; a fresh `jwait` holds 
 the digest `jwait` with `--since HH:MM`, handle what it and the wake show, keep one waiter. An idle `claude --bg` hub is
 woken by `claude stop` and a resume of the same session, so background commands of its last turn are gone: re-arm what
 you need. When you go quiet on purpose (a long wait for the owner, a pause), say so: `watchdog quiet --stage <S> --reason
-"…" [--for 8h]`, and `watchdog quiet --stage <S> --clear` when you are back. A wake `nothing runs in <stage>: …` means
+"…" --for 8h` (an end is required; another hub's QUESTION or URGENT line still wakes you), and `watchdog quiet --stage <S> --clear` when you are back. A wake `nothing runs in <stage>: …` means
 the stage stalled: by day, silent 2 h, no agent, `await`, waiter, alarm, grilling or blocking question; it comes once
 until work runs again: launch the next step, or `watchdog quiet`, or `roles retire hub` when the stage is done.
 

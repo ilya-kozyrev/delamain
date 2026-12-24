@@ -1464,7 +1464,8 @@ watchdog run [--dry-run] [--stage S] [--json]      one tick; --dry-run prints [p
 watchdog install | uninstall [--scheduler launchd|cron]   the job (default: launchd on macOS, cron elsewhere)
 watchdog status [--scheduler launchd|cron]         the job, the last tick, each stage's episode, markers, channels
 watchdog notify-test                               delamain: test notification through every channel
-watchdog quiet [--stage S] --reason "…" [--until ISO|HH:MM | --for 8h]    pause the wake-ups of a stage
+watchdog quiet [--stage S] --reason "…" --until ISO|HH:MM | --for 8h      pause the wake-ups of a stage until then; a
+                                                   QUESTION or URGENT line of another stage's hub still wakes it
 watchdog quiet --stage S --clear                   lift the pause; `watchdog quiet` alone lists every marker
 ```
 

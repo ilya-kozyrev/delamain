@@ -115,6 +115,23 @@ for path,value in ((root/'native/do-not-wake.json',{'until':None,'reason':'fixtu
                    (root/'native/auto-handoff.json',{'pending':{'id':other}})):
  path.write_text(json.dumps(value));assert plan()['candidates']==[]
  run(*claim_args,ok=False);path.unlink()
+# `watchdog quiet`: a question of another stage's hub is a candidate, claimed and acknowledged through the marker; the same
+# word from the stage's own agent is not
+kept={p:p.read_text() for p in journals('native')}
+for p in journals('native'):p.write_text('')
+marker=root/'native/do-not-wake.json';marker.write_text(json.dumps({'until':None,'reason':'fixture'}))
+(root/'elsewhere').mkdir(exist_ok=True)
+jline('native',20,'QUESTION of an own agent');assert plan()['candidates']==[]
+foreign=now-timedelta(minutes=20)
+with hc.journal_path('native',foreign.date()).open('a') as f:f.write(f'- {foreign:%H:%M} [elsewhere-hub-2] @hub QUESTION which statement?\n')
+state_kept=state.read_text()
+asked=plan()['candidates'];assert len(asked)==1 and asked[0]['count']==1,asked
+quiet_base=['--stage','native','--session',sid,'--fingerprint',asked[0]['fingerprint']]
+quiet_claim=run('native-claim',*quiet_base)
+run('native-ack',*quiet_base,'--attempt',quiet_claim['attempt'],'--outcome','completed-skip')
+state.write_text(state_kept);marker.unlink()
+for p in journals('native'):p.write_text(kept.get(p,''))
+print('PASS quiet: only a question or urgent line of another stage is a native candidate')
 hc.roles_save('native',{'roles':{'hub':{**rec,'host':None}},'retired':[]});assert plan()['candidates']==[]
 hc.roles_save('native',{'roles':{'hub':rec},'retired':[]})
 skip_attempt=run(*claim_args)

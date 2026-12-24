@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`watchdog quiet` cannot lose a question.** It requires an end (`--for 8h` or `--until …`; without one it exits 2), and
+  a QUESTION or URGENT line of another stage's hub wakes a quiet hub while the pause goes on. On 16.12 a pause without an
+  end held two questions for about 22 hours. Markers already written without an end stay in force, are listed "with no
+  end time", and let the same lines through.
 - **Short idle waits, an opt-in trial.** After a pause of more than an hour the prompt cache is gone and a hub re-writes
   its whole context: about a third of the hubs' cost in the last retro. For the stages named in
   `AGENT_HUB_SHORT_IDLE_STAGES` (hub home; none by default) `jwait`'s NEXT WAIT gives an idle hub above 100k tokens

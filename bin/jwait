@@ -765,7 +765,7 @@ def print_next_wait(args, argv: list, stage: str, idle_until=None) -> None:
     timeout, span = background_wait(IDLE_FOR_S)
     print(f"NEXT WAIT: nothing runs in {stage} — no Monitor; ONE Bash run_in_background: true, timeout "
           f"{timeout}: jwait {rest} --for {span}"
-          + (f" (to sleep unpinged: watchdog quiet --stage {stage} --reason \"…\")" if host == "desktop" else ""))
+          + (f" (to sleep unpinged: watchdog quiet --stage {stage} --reason \"…\" --for 8h)" if host == "desktop" else ""))
 
 
 def fmt_deadline(t) -> str:

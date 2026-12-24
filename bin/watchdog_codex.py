@@ -171,8 +171,9 @@ def state(stage: str, rec: dict, now: datetime, *, clock=None) -> dict:
     return result
 
 
-def wake_guard(stage: str, rec: dict, now: datetime) -> str:
-    """Fresh registry/quiet/handoff checks, shared with the native bridge; no runtime inference."""
+def wake_guard(stage: str, rec: dict, now: datetime, quiet_ok: bool = False) -> str:
+    """Fresh registry/quiet/handoff checks, shared with the native bridge; no runtime inference. `quiet_ok`: the wake carries
+    lines that pass a do-not-wake marker (watchdog quiet_pass_lines)."""
     current = hc.roles_load(stage)["roles"].get("hub")
     if current != rec or _session(current or {}) != _session(rec):
         return "hub registry changed or was retired; wake cancelled"
@@ -181,7 +182,7 @@ def wake_guard(stage: str, rec: dict, now: datetime) -> str:
     if hc.stage_closed(stage):
         return "stage is closed"
     marker = hc.root() / stage / "do-not-wake.json"
-    if marker.exists():
+    if marker.exists() and not quiet_ok:
         try:
             value = json.loads(marker.read_text())
             until = value.get("until")
@@ -225,7 +226,7 @@ def _wake_locked(stage: str, rec: dict, text: str, dry_run: bool, expected_error
             return {"ok": False, "how": "notify", "detail": "current quota failure is held or has changed"}
     if expected_error is not None and error != expected_error:
         return {"ok": False, "how": "notify", "detail": "failed turn was superseded; retry cancelled"}
-    why = wake_guard(stage, rec, now)
+    why = wake_guard(stage, rec, now, stage in getattr(tick, "quiet_pass", ()))
     if why:
         return {"ok": False, "how": "notify", "detail": why}
     sid = _session(rec)

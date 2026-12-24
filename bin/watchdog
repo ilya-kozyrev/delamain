@@ -7,7 +7,8 @@ One run is one tick: it reads, acts and exits. No daemon, no model. Run it by ha
   watchdog install | uninstall [--scheduler launchd|cron]   the 5-minute job (launchd on macOS, cron elsewhere)
   watchdog status                                  the job, the last tick, each stage's episode, markers, channels
   watchdog notify-test                             send `delamain: test notification` through every channel
-  watchdog quiet [--stage S] --reason "…" [--until ISO|HH:MM | --for 8h]   pause the wake-ups of a stage
+  watchdog quiet [--stage S] --reason "…" --until ISO|HH:MM | --for 8h     pause the wake-ups of a stage until then
+                                                    (a QUESTION or URGENT line of another stage's hub still wakes it)
   watchdog quiet --stage S --clear                 lift the pause; `watchdog quiet` alone lists every marker
 
 Rules, per stage and tick (docs/monitoring.md has the long form):
@@ -284,6 +285,7 @@ class Tick:
         self.paces = None  # bin/limit_pace.read_all(), read once per tick when a stage with a hub needs it
         self.rows = None  # `claude agents --json`, read once per tick when a Claude hub needs it
         self.rows_read = False
+        self.quiet_pass: set = set()  # stages on `watchdog quiet` looked at only for the lines that pass it
 
     def say(self, stage: str, rule: str, text: str, **extra) -> None:
         """One action of the tick: a `[plan]` line in a dry run, else a line of the job output and of log.md."""
@@ -407,10 +409,15 @@ def read_marker(stage: str, now: dt.datetime):
     return rec, bool(until and until <= now)
 
 
+# A marker written before `watchdog quiet` required an end keeps its pause (it may be the owner's word, and lifting all of
+# them at once would wake every parked hub); it is named wherever it is shown, and urgent lines pass it like any other.
+NO_END = "with no end time (an old marker: give it one with --for or --until, or --clear it)"
+
+
 def marker_text(stage: str, rec: dict) -> str:
     until = parse_ts(rec.get("until"))
     return (f"wake-ups of stage {stage} are paused by {rec.get('by') or '?'} "
-            + (f"until {until:%Y-%m-%d %H:%M}" if until else "until cleared")
+            + (f"until {until:%Y-%m-%d %H:%M}" if until else NO_END)
             + (f": {rec.get('reason')}" if rec.get("reason") else ""))
 
 
@@ -437,7 +444,7 @@ def status_line(stage: str) -> str:
         action = "a confirmed Claude background hub can resume; Desktop/terminal/unknown hosts notify only"
     return (f"watchdog is on (a tick every {minutes(every())} min): after {minutes(wake_after())} min of silence "
             f"with waiting work or an eligible final API error, {action}; keep one `jwait`, and `watchdog quiet --stage {stage} "
-            f"--reason \"…\"` pauses it")
+            f"--reason \"…\" --for 8h` pauses it")
 
 
 # ---------------------------------------------------------------- what a hub is, and what it did last
@@ -737,6 +744,23 @@ def waiting_lines(tick: Tick, stage: str, rec: dict) -> list:
     return sorted(out, key=lambda ln: ln[0])  # stable: journal order within a minute
 
 
+# What another stage's hub sends when it cannot wait: `tell --question` and `tell --urgent` (bin/tell).
+QUIET_PASS_RE = re.compile(r"\b(?:QUESTION|URGENT)\b")
+
+
+def quiet_pass_lines(tick: Tick, stage: str, rec: dict) -> list:
+    """The waiting lines that wake a hub whose stage is on `watchdog quiet`: QUESTION and URGENT of another stage's hub."""
+    jw = tool("jwait")
+    flt = jw.hub_filter(stage, rec.get("tag") or "hub")
+    out = []
+    for ln in waiting_lines(tick, stage, rec):
+        _, tag, text = hc.parse_journal_line(ln[2])
+        if (QUIET_PASS_RE.search(text) and flt.passive_sender(tag)
+                and not any(hc.tag_is(tag.split()[0], t) for t in jw.HELD_TAGS)):
+            out.append(ln)
+    return out
+
+
 def night_work(tick: Tick, stage: str):
     """(since, queue) when open night-queue items have waited inside AGENT_HUB_NIGHT for WAKE_AFTER, else None."""
     if not flag("AGENT_HUB_WATCHDOG_NIGHT_QUEUE"):
@@ -830,7 +854,11 @@ def wake_text(stage: str, o: dict, lines: list, dead, night, bg: bool, quote: bo
                                         if queue.get("invalid") else ""))
     if bg:
         parts.append("Background commands of your last turn were stopped; re-arm what you need.")
-    parts.append(f"Stop these wake-ups: watchdog quiet --stage {stage} --reason \"…\".")
+    if quota_reset.active_hold(stage, clock()):
+        # lower case: `agent send` records this text in the journal, where the words themselves would wake the hub again
+        parts.append("The stage stays on quiet: only question and urgent lines of other hubs wake you.")
+    else:
+        parts.append(f"Stop these wake-ups: watchdog quiet --stage {stage} --reason \"…\" --for 8h.")
     return " ".join(parts)
 
 
@@ -921,10 +949,10 @@ def started_copy(out: str):
     return m.group(1) if m else None
 
 
-def claude_wake_guard(stage, rec, observed):
+def claude_wake_guard(stage, rec, observed, quiet_ok=False):
     now = clock()
     if (hc.roles_load(stage)["roles"].get("hub") != rec or hc.stage_closed(stage)
-            or quota_reset.active_hold(stage, now) or pending_handoff(stage)):
+            or (quota_reset.active_hold(stage, now) and not quiet_ok) or pending_handoff(stage)):
         return "hub registration or stage changed"
     fresh = dead_turn(observed["transcript"])
     hold = dead_hold(fresh)
@@ -940,7 +968,7 @@ def run_claude_wake(tick, stage, rec, observed, argv, cwd, timeout, quota_episod
     """Fence the dispatch, then release the registry locks before CLI hooks can run."""
     try:
         with autopilot.state_lock(stage), hc.roles_lock(stage):
-            if why := claude_wake_guard(stage, rec, observed):
+            if why := claude_wake_guard(stage, rec, observed, stage in tick.quiet_pass):
                 return subprocess.CompletedProcess(argv, 125, "", why)
             if quota_episode is not None:
                 if quota_episode.get("quota_dispatched"):
@@ -1076,12 +1104,17 @@ def quick_dead(stage: str, rec: dict):
 
 
 def rule_hub(tick: Tick, stage: str, st: dict, rec: dict) -> None:
-    """R3 and R4: whether this hub needs waking now, the episode and its backoff, the wake or the notification."""
+    """R3 and R4: whether this hub needs waking now, the episode and its backoff, the wake or the notification. On a quiet
+    stage (tick.quiet_pass) only quiet_pass_lines wake it: not the night queue, a dead turn or a stall."""
+    quiet = stage in tick.quiet_pass
     now, tag = tick.now, rec.get("tag") or "hub"
     hs = st.get("hub")
     if not isinstance(hs, dict) or hs.get("session") != rec.get("session"):
         hs = st["hub"] = {"session": rec.get("session")}  # a replaced hub starts clean
-    lines, night = waiting_lines(tick, stage, rec), night_work(tick, stage)
+    lines = quiet_pass_lines(tick, stage, rec) if quiet else waiting_lines(tick, stage, rec)
+    night = None if quiet else night_work(tick, stage)
+    if quiet and not lines:
+        return
     codex = str(rec.get("engine") or "claude") == "codex"
     maybe_dead = quick_dead(stage, rec) if not codex else None
     if not (lines or night or codex or maybe_dead):
@@ -1135,6 +1168,8 @@ def rule_hub(tick: Tick, stage: str, st: dict, rec: dict) -> None:
         hs["delivered"] = {**delivered(tick, stage, rec), **(ep.get("woke") or {})}
         lines = [ln for ln in lines if line_id(ln[0], ln[1]) not in hs["delivered"]]
         ep = hs["episode"] = None
+        if quiet and not lines:
+            return  # the question was delivered: the pause goes on
     last = o["last"] or parse_ts(rec.get("set_at")) or now
     # a prompt line (prompt_line) wakes a hub known to be idle at once; anything else waits for WAKE_AFTER of silence
     silent = o["busy"] is not True and (now - last >= tick.wake_after or (o["busy"] is False and any(ln[4] for ln in lines)))
@@ -1341,7 +1376,7 @@ def rule_stall(tick: Tick, stage: str, hs: dict, rec: dict, o=None) -> bool:
                 hs["stall_told"] = iso(tick.now)
         return True
     text = (f"{autopilot.WATCHDOG_MARKER} {stage}: nothing runs in {stage}: continue the plan, or `watchdog quiet "
-            f"--reason …`, or `roles retire hub`.")
+            f"--reason … --for 8h`, or `roles retire hub`.")
     res = wake_hub(tick, stage, rec, o, text)
     if res["ok"]:
         tick.say(stage, "R3", f"{'would wake' if tick.dry else 'woke'} {tag} ({res['how']}): nothing runs, silent {silent} min",
@@ -1466,6 +1501,9 @@ def run_stage(tick: Tick, stage: str) -> None:
     if quota_reset.active_hold(stage, tick.now):
         if isinstance(st.get("hub"), dict):
             st["hub"].pop("stall", None)  # a stall after a quiet pause starts a new episode
+        if rec and not pending_handoff(stage):
+            tick.quiet_pass.add(stage)
+            rule_hub(tick, stage, st, rec)
         return
     if rec:
         rule_r6(tick, stage)
@@ -2361,8 +2399,12 @@ def cmd_quiet(a) -> int:
             return 0
         if a.until and a.for_:
             raise hc.UsageError("--until and --for exclude each other")
-        until = hc.parse_deadline(a.until, now) if a.until else (now + hc.parse_duration(a.for_) if a.for_ else None)
-        rec = {"by": hc.caller_tag(stage) or "owner", "at": iso(now), "until": iso(until) if until else None,
+        if not (a.until or a.for_):
+            raise hc.UsageError("quiet needs an end: --for 8h or --until HH:MM|ISO (a pause without one loses questions)")
+        until = hc.parse_deadline(a.until, now) if a.until else now + hc.parse_duration(a.for_)
+        if until <= now:
+            raise hc.UsageError(f"--until {a.until or a.for_}: the end of the pause has already passed")
+        rec = {"by": hc.caller_tag(stage) or "owner", "at": iso(now), "until": iso(until),
                "reason": hc.one_line(a.reason)}
         with hc.roles_lock(stage):
             hc.atomic_write(path, json.dumps(rec, ensure_ascii=False) + "\n")
@@ -2657,7 +2699,7 @@ def main(argv: list) -> int:
     q.add_argument("--stage", default=None)
     q.add_argument("--reason", default=None)
     q.add_argument("--until", default=None, help="HH:MM or an ISO time")
-    q.add_argument("--for", dest="for_", default=None, help="a duration: 8h")
+    q.add_argument("--for", dest="for_", default=None, help="a duration: 8h; this or --until is required with --reason")
     q.add_argument("--clear", action="store_true")
     a = p.parse_args(argv)
     if a.cmd.startswith("native-"):

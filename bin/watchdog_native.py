@@ -44,12 +44,18 @@ def candidate(wd, tick, stage):
             or rec.get("kind") == "desktop" or str(rec.get("session", "")).startswith("local_")
             or hc.detached(stage, rec, engine="codex")):
         return None, "no active confirmed native app hub"
-    why = wc.wake_guard(stage, rec, tick.now)
+    quiet = quota_reset.active_hold(stage, tick.now)
+    why = wc.wake_guard(stage, rec, tick.now, quiet)
     if why:
         return None, why
     if wd.live_waiter(tick, stage, rec):
         return None, "the hub has a live waiter"
-    lines, night = wd.waiting_lines(tick, stage, rec), wd.night_work(tick, stage)
+    if quiet:  # `watchdog quiet`: only a question or an urgent line of another stage's hub is a candidate
+        lines, night = wd.quiet_pass_lines(tick, stage, rec), None
+        if not lines:
+            return None, "wake-ups are paused"
+    else:
+        lines, night = wd.waiting_lines(tick, stage, rec), wd.night_work(tick, stage)
     rollout = codex_rollouts.INDEX.session(sid)
     last = wd.mtime_of(rollout[0]) if rollout else wd.parse_ts(rec.get("set_at"))
     limit_ev = wc.limit_turn(rollout[0], sid, tick.now) if rollout else None
@@ -154,6 +160,8 @@ def claim(wd, a):
                        "session": out["session"], "attempts": attempts, "acted_at": wd.iso(claimed_at),
                        "next_try_at": wd.iso(claimed_at + delay), "result": "unknown",
                        "attempt": token, "consumer": caller}
+            if quota_reset.active_hold(a.stage, tick.now):
+                episode["quiet_pass"] = True  # its ack passes the marker too, though the lines may be consumed by then
             failed = out["failed_turn"]
             if failed and failed["error"] in ("usage_limit_exceeded", "rate_limit_exceeded"):
                 episode["quota_turn"] = failed["turn_id"]
@@ -177,7 +185,7 @@ def ack(wd, a):
                     or fingerprint(rec) != ep.get("registry_fingerprint") or ep.get("fingerprint") != a.fingerprint
                     or ep.get("attempt") != a.attempt or ep.get("consumer") != caller):
                 raise hc.Failure("native ack rejected: retired/replaced registry or stale/foreign attempt")
-            why = wc.wake_guard(a.stage, rec, wd.clock())
+            why = wc.wake_guard(a.stage, rec, wd.clock(), ep.get("quiet_pass") is True)
             if why:
                 raise hc.Failure(f"native ack rejected: {why}")
             if ep.get("acknowledged_at"):
