@@ -1619,12 +1619,29 @@ def task_is_closed(meta):
     return torn or any(ev["type"] == "task_closed" for ev in events[current_index:])
 
 
+def quiet_wake_holds(stage, meta, expected, hub):
+    """Whether the watchdog's reason to wake a stage on `watchdog quiet` still holds: the run is the stage's hub, the
+    marker is the one the tick read, and a line the tick chose still waits as a QUESTION or URGENT of another stage's hub.
+    A quota recovery never passes a pause."""
+    why = expected.get("quiet_pass")
+    if (not isinstance(why, dict) or expected.get("quota") or not hub or expected.get("hub") != hub
+            or not hc.session_matches(hub, meta["session_id"])):
+        return False
+    from watchdog_receipts import core
+    wd = core()
+    if not why.get("marker") or why["marker"] != wd.marker_raw(stage):
+        return False
+    waiting = wd.quiet_lines(wd.Tick(True, True), stage, hub)  # the age was judged by the tick that chose them
+    return any(wd.line_id(ln[0], ln[1]) in (why.get("lines") or ()) for ln in waiting)
+
+
 def recovery_guard(stage, meta, expected, now):
     import autopilot
     roles = hc.roles_load(stage)["roles"]
     if expected.get("identity") != run_identity(meta) or alive(meta) or task_is_closed(meta):
         raise hc.Failure("watchdog selection no longer names a stopped run with unfinished work")
-    if hc.stage_closed(stage) or quota_reset.active_hold(stage, now):
+    if hc.stage_closed(stage) or (quota_reset.active_hold(stage, now)
+                                  and not quiet_wake_holds(stage, meta, expected, roles.get("hub"))):
         raise hc.Failure("stage is closed or quiet")
     pending = autopilot.load_state(stage).get("pending")
     if pending and not pending.get("taken_over"):

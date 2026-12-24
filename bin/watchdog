@@ -285,7 +285,9 @@ class Tick:
         self.paces = None  # bin/limit_pace.read_all(), read once per tick when a stage with a hub needs it
         self.rows = None  # `claude agents --json`, read once per tick when a Claude hub needs it
         self.rows_read = False
-        self.quiet_pass: set = set()  # stages on `watchdog quiet` looked at only for the lines that pass it
+        # stages on `watchdog quiet` looked at only for the lines that pass it: {stage: {"marker", "lines"}}, the pause
+        # as this tick read it and the lines it wakes for (`agent send` checks both again)
+        self.quiet_pass: dict = {}
 
     def say(self, stage: str, rule: str, text: str, **extra) -> None:
         """One action of the tick: a `[plan]` line in a dry run, else a line of the job output and of log.md."""
@@ -412,6 +414,14 @@ def read_marker(stage: str, now: dt.datetime):
 # A marker written before `watchdog quiet` required an end keeps its pause (it may be the owner's word, and lifting all of
 # them at once would wake every parked hub); it is named wherever it is shown, and urgent lines pass it like any other.
 NO_END = "with no end time (an old marker: give it one with --for or --until, or --clear it)"
+
+
+def marker_raw(stage: str):
+    """The text of the stage's marker: its identity between the tick and the dispatch; None when it cannot be read."""
+    try:
+        return marker_path(stage).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def marker_text(stage: str, rec: dict) -> str:
@@ -748,8 +758,13 @@ def waiting_lines(tick: Tick, stage: str, rec: dict) -> list:
 QUIET_PASS_RE = re.compile(r"\b(?:QUESTION|URGENT)\b")
 
 
-def quiet_pass_lines(tick: Tick, stage: str, rec: dict) -> list:
-    """The waiting lines that wake a hub whose stage is on `watchdog quiet`: QUESTION and URGENT of another stage's hub."""
+# A line passes `watchdog quiet` only while it is young: on the first tick after an upgrade a line almost a day old, under
+# a marker with no end, woke two stages and notified the owner twice.
+QUIET_PASS_MAX_AGE = dt.timedelta(hours=6)
+
+
+def quiet_lines(tick: Tick, stage: str, rec: dict) -> list:
+    """The waiting lines of the kind that passes `watchdog quiet`, however old: QUESTION and URGENT of another stage's hub."""
     jw = tool("jwait")
     flt = jw.hub_filter(stage, rec.get("tag") or "hub")
     out = []
@@ -758,6 +773,25 @@ def quiet_pass_lines(tick: Tick, stage: str, rec: dict) -> list:
         if (QUIET_PASS_RE.search(text) and flt.passive_sender(tag)
                 and not any(hc.tag_is(tag.split()[0], t) for t in jw.HELD_TAGS)):
             out.append(ln)
+    return out
+
+
+def quiet_pass_lines(tick: Tick, stage: str, rec: dict) -> list:
+    """The lines of quiet_lines that wake the hub now: younger than QUIET_PASS_MAX_AGE, or stamped since the watchdog last
+    looked at the stage (`looked_at`: a laptop that slept could not judge them while young), or passed by an earlier tick
+    (`quiet_seen`: the hub was busy, or a wake is being retried). A tick that is not dry records what it passed."""
+    st = (tick.state.get("stages") or {}).get(stage) or {}
+    seen = st.get("quiet_seen") if isinstance(st.get("quiet_seen"), dict) else {}
+    young_from = tick.now - QUIET_PASS_MAX_AGE
+    looked = parse_ts(st.get("looked_at"))
+    if looked:
+        young_from = min(young_from, looked.replace(second=0, microsecond=0))  # journal stamps are whole minutes
+    out = [ln for ln in quiet_lines(tick, stage, rec) if ln[0] >= young_from or line_id(ln[0], ln[1]) in seen]
+    if not tick.dry and out:
+        cutoff = iso(tick.now - dt.timedelta(days=2))  # waiting_lines reads yesterday and today only
+        tick.state["stages"].setdefault(stage, {})["quiet_seen"] = {
+            **{k: v for k, v in seen.items() if isinstance(v, str) and v >= cutoff},
+            **{line_id(ln[0], ln[1]): iso(ln[0]) for ln in out}}
     return out
 
 
@@ -875,10 +909,11 @@ def run(argv: list, timeout: int, cwd=None, extra_env=None):
         return subprocess.CompletedProcess(argv, 127, "", str(e))
 
 
-def wake_agent_send(stage: str, rec: dict, o: dict, text: str, dry: bool) -> dict:
+def wake_agent_send(stage: str, rec: dict, o: dict, text: str, dry: bool, quiet_pass=None) -> dict:
     role = o["meta"]["role"]
     quota = dead_hold(o["dead"])
-    argv = recovery_argv(stage, o["meta"], text, hub=rec, quota=bool(quota and quota[0] == "limit"))
+    argv = recovery_argv(stage, o["meta"], text, hub=rec, quota=bool(quota and quota[0] == "limit"),
+                         quiet_pass=quiet_pass)
     how = f"agent send --stage {stage} {role}"
     if dry:
         return {"ok": True, "how": how, "detail": "not run (dry run)"}
@@ -1079,7 +1114,7 @@ def wake_claude(tick: Tick, stage: str, rec: dict, o: dict, text: str) -> dict:
 def wake_hub(tick: Tick, stage: str, rec: dict, o: dict, text: str) -> dict:
     t = o["transport"]
     if t == "agent-send" and o.get("meta"):
-        return wake_agent_send(stage, rec, o, text, tick.dry)
+        return wake_agent_send(stage, rec, o, text, tick.dry, tick.quiet_pass.get(stage))
     if t == "claude-bg-resume":
         return wake_claude(tick, stage, rec, o, text)
     mod = codex_module()
@@ -1258,6 +1293,8 @@ def do_act(tick: Tick, stage: str, rec: dict, o: dict, ep: dict, lines: list, de
         if not tick.dry:
             ep["result"] = "notified"
         return
+    if stage in tick.quiet_pass:
+        tick.quiet_pass[stage]["lines"] = [line_id(ln[0], ln[1]) for ln in lines]
     text = wake_text(stage, o, lines, dead, night, bg)
     res = wake_hub(tick, stage, rec, o, text)
     rule = "R4" if dead else "R3"
@@ -1412,8 +1449,10 @@ def rule_r6(tick: Tick, stage: str) -> None:
         tick.say(stage, "R6", f"limit pace skipped: {type(e).__name__}: {first_line(str(e))}")
 
 
-def recovery_argv(stage, meta, text, *, hub=None, quota=True):
+def recovery_argv(stage, meta, text, *, hub=None, quota=True, quiet_pass=None):
     expected = {"identity": tool("agent").run_identity(meta), "hub": hub, "quota": quota}
+    if quiet_pass:
+        expected["quiet_pass"] = quiet_pass
     return [sys.executable, str(hc.BIN / "agent"), "send", "--stage", stage, "--resume-reason", "recovery",
             "--watchdog-run", json.dumps(expected), "--", meta["role"], text]
 
@@ -1501,9 +1540,12 @@ def run_stage(tick: Tick, stage: str) -> None:
     if quota_reset.active_hold(stage, tick.now):
         if isinstance(st.get("hub"), dict):
             st["hub"].pop("stall", None)  # a stall after a quiet pause starts a new episode
-        if rec and not pending_handoff(stage):
-            tick.quiet_pass.add(stage)
-            rule_hub(tick, stage, st, rec)
+        if rec:
+            if pending_handoff(stage):
+                quiet_pass_lines(tick, stage, rec)  # seen while young: `looked_at` moves on, the lines keep their right
+            else:
+                tick.quiet_pass[stage] = {"marker": marker_raw(stage), "lines": []}
+                rule_hub(tick, stage, st, rec)
         return
     if rec:
         rule_r6(tick, stage)
@@ -2360,6 +2402,8 @@ def cmd_run(a) -> int:
         for stage in stage_names(a.stage):
             try:
                 run_stage(tick, stage)
+                if not tick.dry:
+                    tick.state["stages"].setdefault(stage, {})["looked_at"] = iso(tick.now)  # see quiet_pass_lines
             except Exception as e:  # noqa: BLE001 — one broken stage must not stop the others
                 tick.say(stage, "error", f"{type(e).__name__}: {first_line(str(e))}")
                 # what the stage's state held may be what broke it (a hand-edited or damaged value): start it clean,

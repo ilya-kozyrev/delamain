@@ -243,7 +243,13 @@ requires that consumer to be installed and validated; fixture protocol controls 
   alone lists every stage's marker. A marked stage gets no R3/R4 wake and no notification; R1 and R2 still write.
   One thing passes the marker: a line of another stage's hub with the word QUESTION or URGENT (`tell --question`,
   `tell --urgent`) wakes the hub by the ordinary rules, or notifies the owner when the hub cannot be woken; the pause
-  goes on after it. A marker without an end, written before one was required, stays in force (it may be the owner's
+  goes on after it. A headless hub is resumed by `agent send`, which checks the reason again (the same marker, such a
+  line still waiting) and refuses every other resume of a quiet stage, a usage-limit recovery included.
+  Such a line passes only while it is younger than 6 hours. Older ones pass too when the watchdog could not judge them
+  in time: written since its last tick over the stage (a laptop that slept, a watchdog that was not running between two
+  ticks), or passed by an earlier tick (the hub was busy, a wake is being retried). The first tick after an upgrade has
+  no last tick on record, so only the age counts. As for any waiting line, the journals of yesterday and today are read.
+  A marker without an end, written before one was required, stays in force (it may be the owner's
   word) and is listed "with no end time" until `--for`, `--until` or `--clear` settles it; the same lines pass it. An
   expired marker is removed by the next tick. The `hub takeover` digest shows an active marker.
 - **One wake per episode.** An episode starts when the hub needs waking and ends when it shows activity after the last

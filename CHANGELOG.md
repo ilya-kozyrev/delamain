@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A quiet headless hub is woken by another hub's question.** 1.0.33 let a QUESTION or URGENT line through a
+  `watchdog quiet` pause, but `agent send` still refused the resume ("stage is closed or quiet") and the owner got
+  "wake failed". It now lets that one wake through, after checking the reason again.
+- **An old line no longer passes the pause.** A line passes `watchdog quiet` while it is younger than 6 hours, or when
+  it was written since the watchdog's last tick over the stage. On the first tick after 1.0.33 a line almost a day old
+  woke two stages and sent the owner two notifications.
+
 ## 1.0.33 — 2026-12-25
 
 - **Lessons written as bullets are read.** One stage kept 42 of its 139 lessons as `- **L-079 (proposed, hub-35)** — …` and most

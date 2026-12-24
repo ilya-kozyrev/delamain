@@ -62,4 +62,96 @@ check "$(woken qo)" 0 "old marker: still in force"
 WD quiet --stage qo | grep -q 'with no end time (an old marker'; check $? 0 "old marker: named in the listing"
 FX jline qo 2 "[elsewhere-hub-2] @hub QUESTION under an old marker"
 check "$(woken qo)" 1 "old marker: a question of another stage's hub passes"
+
+# ---------------------------------------------------------------- a headless hub: `agent send` lets this one wake through
+trap 'for d in "$R"/*/agents/*; do [ -d "$d" ] && "$B/agent" stop --stage "$(basename "$(dirname "$(dirname "$d")")")" "$(basename "$d")" >/dev/null 2>&1; done; test_cleanup' EXIT
+# dhub STAGE: a headless hub (hub-3) whose run has ended, silent for 20 min, its stage on an 8 h quiet
+dhub(){
+  local s=$1 W=$R/w-$1 pid i; mkdir -p "$W"; echo "brief: hold" > "$W/b.md"
+  (cd "$W" && FAKE_HOLD=0 "$B/agent" spawn --stage "$s" --role hub-3 --tag hub-3 --cwd "$W" --model haiku --brief "$W/b.md" > "$W/spawn.out" 2>&1)
+  "$B/roles" set --stage "$s" hub "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['session_id'])" "$R/$s/agents/hub-3/meta.json")" --kind cli --tag hub-3 > /dev/null
+  pid=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['pid'])" "$R/$s/agents/hub-3/meta.json")
+  for i in $(seq 1 120); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+  for i in $(seq 1 60); do "$B/agent" status --stage "$s" hub-3 2>/dev/null | grep -q finished && break; sleep 0.25; done
+  FX age "$R/$s/agents/hub-3/log.jsonl" 20; FX backdate "$s" 300
+  WD quiet --stage "$s" --reason "asleep" --for 8h > /dev/null
+}
+runs(){ wc -l < "$R/w-$1/argv.log" | tr -d ' '; }     # runs of the headless hub (spawn + resumes)
+tick(){ WD run --stage "$1" > "$R/tick.out" 2>&1; }
+dhub da; FX jline da 40 "[elsewhere-hub-2] @hub plain news"; tick da
+check "$(runs da)" 1 "detached, quiet negative: a plain line does not resume it"
+FX jline da 2 "[elsewhere-hub-2] @hub QUESTION may we send the statements?"; tick da
+check "$(runs da)" 2 "detached: a QUESTION of another stage's hub resumes a quiet headless hub"
+grep -q 'wake of hub-3 failed' "$R/tick.out"; check $? 1 "…with no 'wake failed'"
+test -e "$R/da/do-not-wake.json"; check $? 0 "…the pause goes on"
+
+# ---------------------------------------------------------------- the guard checks the reason again
+# send STAGE KIND: the watchdog's own `agent send` for the lines that pass the quiet, after KIND spoiled one thing;
+# prints the exit code (0: resumed; anything else: refused)
+send(){ python3 - "$B" "$1" "$2" > "$R/send.out" 2>&1 <<'PY'
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import hubcore as hc, watchdog_receipts
+wd = watchdog_receipts.core()
+stage, kind = sys.argv[2:]
+rec = hc.roles_load(stage)["roles"]["hub"]
+tick = wd.Tick(True, True)
+meta = wd.tool("agent").load_meta(stage, "hub-3")
+lines = wd.quiet_pass_lines(tick, stage, rec)
+marker = hc.root() / stage / "do-not-wake.json"
+why = {"marker": marker.read_text(), "lines": [wd.line_id(l[0], l[1]) for l in lines]}
+if kind == "other-line":      # the chosen line is not one that passes: the stage's own agent asked it
+    why["lines"] = [wd.line_id(l[0], l[1]) for l in wd.waiting_lines(tick, stage, rec) if l not in lines]
+if kind == "marker":          # somebody set the pause anew after the tick read it
+    marker.write_text(marker.read_text().replace("asleep", "the owner: do not wake"))
+extra = {} if kind == "no-reason" else {"quiet_pass": why}
+sys.exit(subprocess.run(wd.recovery_argv(stage, meta, "probe", hub=rec, quota=kind == "quota", **extra)).returncode)
+PY
+  echo $?; }
+guard(){ # STAGE KIND TEXT: refused as closed or quiet, the hub is not resumed
+  dhub "$1"; FX jline "$1" 20 "[exec-1] @hub-3 QUESTION of an own agent"; FX jline "$1" 2 "[elsewhere-hub-2] @hub QUESTION which?"
+  [ "$2" = closed ] && printf '{"closed":{"at":"2026-10-20T00:00"}}\n' > "$R/$1/stage.json"
+  check "$(send "$1" "$2")" 1 "guard: $3 is refused"
+  grep -q 'closed or quiet' "$R/send.out"; check $? 0 "…as closed or quiet"
+  check "$(runs "$1")" 1 "…and nothing is resumed"
+}
+dhub gok; FX jline gok 2 "[elsewhere-hub-2] @hub URGENT the window closes"
+check "$(send gok ok)" 0 "guard control: the same argv with its reason intact resumes"
+guard gnr no-reason "a recovery that names no reason"
+guard gol other-line "a line that does not pass the pause"
+guard gmk marker "a marker changed since the tick"
+guard gqt quota "a quota recovery"
+guard gcl closed "a closed stage"
+
+# ---------------------------------------------------------------- a line passes only while it is young (6 h)
+# oldmarker STAGE N: a `claude --bg` hub long on an old marker, as the first tick after an upgrade finds it
+oldmarker(){
+  bghub "$1" "$(sid "$2")"; FX backdate "$1" 3000
+  printf '{"by":"owner","at":"2026-10-14T17:52:51+03:00","until":null,"reason":"do not wake"}\n' > "$R/$1/do-not-wake.json"
+}
+at(){ python3 -c "import datetime as d,sys;print((d.datetime.now(d.timezone.utc)+d.timedelta(minutes=float(sys.argv[1]))).isoformat(timespec='seconds'))" "$1"; }
+oldmarker sa b0000001; FX jline sa 1400 "[elsewhere-hub-2] @hub URGENT the base was down last night"
+: > "$R/notify.log"; check "$(woken sa)" 0 "stale: a day-old URGENT wakes nobody on the first tick"
+check "$(wc -l < "$R/notify.log" | tr -d ' ')" 0 "…and notifies nobody"
+check "$(woken sa)" 0 "…nor on the next tick"
+oldmarker sb b0000002; FX jline sb 420 "[elsewhere-hub-2] @hub QUESTION seven hours ago"
+check "$(woken sb)" 0 "stale: 7 h is past the bound"
+oldmarker sc b0000003; FX jline sc 300 "[elsewhere-hub-2] @hub QUESTION five hours ago"
+check "$(woken sc)" 1 "stale control: 5 h still passes"
+# a laptop that slept: the watchdog looked 10 h ago, the line came after that look, the next tick is now
+oldmarker sd b0000004
+AGENT_HUB_WATCHDOG_NOW=$(at -600) WD run --stage sd > /dev/null 2>&1
+FX jline sd 480 "[elsewhere-hub-2] @hub QUESTION asked while the laptop slept"
+check "$(woken sd)" 1 "slept: a line written since the last look passes however old it is"
+# control of the above: a line older than the last look had its chance
+oldmarker se b0000005
+AGENT_HUB_WATCHDOG_NOW=$(at -60) WD run --stage se > /dev/null 2>&1
+FX jline se 480 "[elsewhere-hub-2] @hub QUESTION stamped before the last look"
+check "$(woken se)" 0 "slept negative: a line older than the last look and the bound does not pass"
+# a line that passed while the hub was busy still passes when it becomes idle, however late
+oldmarker sf b0000006; FX rows "$FAKE_WD_ROWS" b0000006 "$(sid b0000006)" background busy "$R/cwd"
+FX jline sf 2 "[elsewhere-hub-2] @hub QUESTION while the hub is busy"
+check "$(woken sf)" 0 "busy: not woken now"
+FX rows "$FAKE_WD_ROWS" b0000006 "$(sid b0000006)" background idle "$R/cwd"
+check "$(AGENT_HUB_WATCHDOG_NOW=$(at 420) woken sf)" 1 "busy: …and the question is not lost 7 h later"
 exit $fail
