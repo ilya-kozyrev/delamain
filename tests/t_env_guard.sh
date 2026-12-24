@@ -18,7 +18,7 @@ def case(want, command, **kw):
     bad |= got != want
     print("PASS" if got == want else "FAIL", want, command.replace("\n", "\\n")[:150])
 S = "pueue status --json"
-for c in (S, "pueue status -j", "/opt/homebrew/bin/pueue status --group tests --json", "pueue -c /x.yml status --json", 
+for c in (S, "pueue status -j", "/opt/homebrew/bin/pueue status --group tests --json", "pueue -c /x.yml status --json",
           "sudo -E pueue status --json", "cd /tmp && pueue status --json", "bash -c 'pueue status --json'", 'pueue status "--json"',
           f"{S} 2>&1", f"{S} > /tmp/q.json", f"X=$({S})", f'echo "$({S})"', f"({S})", f"while true; do {S}; done",
           f"{S} | cat", f"{S} | grep label", f"{S} | head -c 400", f"{S} | tee /tmp/q.json | jq .tasks[].id", f"{S} | python3 -m json.tool",
