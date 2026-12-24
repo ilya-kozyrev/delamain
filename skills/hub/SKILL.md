@@ -89,7 +89,7 @@ wakes the hub. FAILED/TIMEOUT/CONFLICT are decisions, not retries. Killing a sup
 with no wake. Executors use the same `await`, with `--wait` when headless.
 
 A message starting `[agent-hub watchdog]` or `[delamain watchdog]` means the watchdog woke you: run the digest `jwait`
-with its `--since HH:MM`, handle what it shows, follow its NEXT WAIT. Going quiet on purpose: `watchdog quiet`
+with its `--since HH:MM`, handle what it shows, follow its NEXT WAIT. Going quiet on purpose: `watchdog quiet … --for 8h`
 (`references/stage-lifecycle.md`).
 
 ## Talking

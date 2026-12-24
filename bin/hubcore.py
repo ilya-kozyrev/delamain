@@ -114,6 +114,9 @@ HUB_WIDE_KEYS += ("AGENT_HUB_REASON_MODELS", "AGENT_HUB_REASON_POLICY", "AGENT_H
 # The scan guard (hooks/scan_guard.py) protects the machine's owner from macOS privacy prompts: a cloned repository must
 # not switch it off, so it is the hub home's (and the environment's) to set.
 HUB_WIDE_KEYS += ("AGENT_HUB_SCAN_GUARD", "AGENT_HUB_SCAN_ESCAPE")
+# The environment guard (hooks/env_guard.py) protects the tokens of other stages: likewise not a repository's to switch.
+HUB_WIDE_KEYS += ("AGENT_HUB_ENV_GUARD",)
+BOOL_KEYS += ("AGENT_HUB_ENV_GUARD",)
 BOOL_KEYS += ("AGENT_HUB_CONTEXT_BUDGET", "AGENT_HUB_POLL_GUARD", "AGENT_HUB_DELEGATION", "AGENT_HUB_SCAN_GUARD")
 # Autopilot (bin/autopilot.py): hub home only — a cloned repository must not start background sessions or choose their
 # permission mode.
@@ -142,6 +145,10 @@ HUB_WIDE_KEYS += ("AGENT_HUB_SENSITIVE_CLASSES",)
 JSON_KEYS += ("AGENT_HUB_SENSITIVE_CLASSES",)
 # Silence after which the hub opens its reply with `ask inbox` (bin/ask; a duration like 3h): hub home only.
 HUB_WIDE_KEYS += ("AGENT_HUB_OWNER_DIGEST_AFTER",)
+# Stages in the trial of short idle waits (bin/jwait, NEXT WAIT): names, as a JSON list or separated by commas or spaces.
+# None by default. Hub home only: it changes what a hub of this home spends.
+HUB_WIDE_KEYS += ("AGENT_HUB_SHORT_IDLE_STAGES",)
+JSON_KEYS += ("AGENT_HUB_SHORT_IDLE_STAGES",)
 # The limit-pace advisor (bin/limit_pace.py): on | warn | off. AGENT_HUB_STAGE_ENGINES is retired in favour of
 # AGENT_HUB_ENGINE; it is still accepted (and noted on stderr) for one release.
 HUB_WIDE_KEYS += ("AGENT_HUB_LIMIT_PACE", "AGENT_HUB_STAGE_ENGINES")
@@ -1337,6 +1344,13 @@ def jwait_for() -> str:
     _warn(f"AGENT_HUB_JWAIT_FOR is not a duration like 50m or 1h30m between 1s and 24h ({raw!r}); "
           f"using {DEFAULT_JWAIT_FOR}")
     return DEFAULT_JWAIT_FOR
+
+
+def short_idle_stages() -> frozenset:
+    """The stages of $AGENT_HUB_SHORT_IDLE_STAGES; empty (nobody) by default and for a value that is no list of names."""
+    raw = setting_json("AGENT_HUB_SHORT_IDLE_STAGES", [])
+    names = re.split(r"[\s,]+", raw) if isinstance(raw, str) else raw if isinstance(raw, list) else []
+    return frozenset(n for n in names if isinstance(n, str) and n)
 
 
 def truthy(raw: Optional[str]) -> bool:

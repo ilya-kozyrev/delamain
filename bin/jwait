@@ -48,7 +48,8 @@ waiter is not woken); without it (an alarm, a --file wait) in <caller>.alarm.jso
 With --journal it also looks, every 10 s, for a headless agent of the stage whose process is gone without a result
 (killed, not stopped by `agent stop`) and journals `EXIT <role>: killed (no result)` once, so the line wakes you.
 --stream: after each batch, print it and keep waiting until the deadline (default --for 29m: a Monitor lives at most
-30 minutes); a batch is one Monitor event, the deadline ALARM ends the stream.
+30 minutes); a batch is one Monitor event, the deadline ALARM ends the stream. The start line (`waiting for …`) goes to
+stderr, which wakes nobody.
 NEXT WAIT (Claude host, --journal): when a run ends, a last line says how to wait next, so the hub does not reason
 about it: a Monitor stream while something of the stage runs (a live headless agent, an `await` supervisor), else ONE
 long background wait (idle: up to 8h, inside the Bash timeout cap BASH_MAX_TIMEOUT_MS, 2h unset). An idle hub then costs
@@ -56,6 +57,10 @@ no model call until a line comes; the Monitor's 30-minute cap would wake it twic
 runs, no owner question is open and the hub can be woken from outside (a `claude --bg` hub, the watchdog on),
 it is told to end the turn with no waiter instead: the watchdog's R3 wakes it on a line, and stops it after 2 h idle.
 A held line wakes after HELD_MAX (30 min) at the latest, so a long idle wait does not sit on another hub's message.
+Short idle waits (a trial, off by default): for a stage named in $AGENT_HUB_SHORT_IDLE_STAGES the registered hub, idle with
+a context above 100k tokens, is told to wait in 50-minute segments instead (before the dormant and the long form), so
+that the one-hour prompt cache never lapses. The segments last 8 h in total, counted from the first one: --idle-until
+carries that end from one NEXT WAIT to the next, and delivered lines start a new count. After it the usual forms return.
 Exit: 0 lines delivered, 3 deadline, 1 failure, 2 usage.
 """
 from __future__ import annotations
@@ -86,6 +91,8 @@ MAX_LINE_CHARS = 1200
 STREAM_FOR = "29m"  # a Claude Code Monitor is killed after 30 minutes; the ALARM comes first
 MONITOR_TIMEOUT_MS = 1_800_000
 IDLE_FOR_S = 8 * 3600  # an idle hub's background wait; trimmed to the Bash timeout cap
+SHORT_IDLE_FOR_S = 50 * 60  # a segment of the short idle waits: the next call comes inside the one-hour prompt cache
+SHORT_IDLE_MIN_CTX = 100_000  # tokens: re-writing a smaller context costs less than keeping its cache warm
 BASH_CAP_DEFAULT_MS = 2 * 3600 * 1000  # Claude Code's cap on a Bash call's timeout unless BASH_MAX_TIMEOUT_MS
 HELD_MAX_S = 30 * 60  # a held line waits at most this long for a waking batch
 # Words that make a held line (another stage's hub, the pacer) wake after all, besides the status words.
@@ -428,6 +435,8 @@ def main(argv: list) -> int:
     g.add_argument("--for", dest="for_", default=None, help="deadline as a duration: 30m, 6h")
     p.add_argument("--note", default="", help="alarm text")
     p.add_argument("--since", default=None, help="on the initial read, deliver journal lines from HH:MM or an ISO time on")
+    p.add_argument("--idle-until", default=None, metavar="ISO",
+                   help="end of the short idle waits; NEXT WAIT writes it, never you (no effect on this wait)")
     p.add_argument("--stream", action="store_true", help="print each batch and keep waiting until the deadline (Monitor)")
     args = p.parse_args(argv)
 
@@ -446,6 +455,7 @@ def main(argv: list) -> int:
     if args.settle < 0:
         raise hc.UsageError("--settle cannot be negative")
     since = since_cutoff(args.since, start) if args.since else None
+    idle_until = since_cutoff(args.idle_until, start) if args.idle_until else None
 
     journals = JournalSources(stage, start.date() - dt.timedelta(days=1)) if args.journal else None
     partial_after = max(args.settle, 1.0)
@@ -552,7 +562,9 @@ def main(argv: list) -> int:
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _terminate)
     write_armed(caller, stage, args.tag, deadline, kind)
-    print(f"jwait [{caller}]: waiting for {', '.join(what) or 'the deadline only'} until {fmt_deadline(deadline)}", flush=True)
+    # stderr: a Monitor makes an event of every stdout line, and this one is no news to the hub that armed it
+    print(f"jwait [{caller}]: waiting for {', '.join(what) or 'the deadline only'} until {fmt_deadline(deadline)}",
+          file=sys.stderr, flush=True)
 
     watch = DeadAgentWatch(stage) if args.journal else None
     try:
@@ -566,23 +578,25 @@ def main(argv: list) -> int:
             settled = held_due or (first_match_at is not None and time.monotonic() - first_match_at >= args.settle)
             if settled or (matched and t >= deadline):
                 deliver()
+                idle_until = None  # work came: the next idle stretch is counted anew
                 if not args.stream:
-                    print_next_wait(args, argv, stage)
+                    print_next_wait(args, argv, stage, idle_until)
                     return 0
                 first_match_at = None
                 if t < deadline:
                     continue
                 # a stream past its deadline ends with the ALARM even while lines keep coming: the hub re-arms on it
                 print(f"ALARM {args.note}".rstrip() + f" (deadline {fmt_deadline(deadline)})")
-                print_next_wait(args, argv, stage)
+                print_next_wait(args, argv, stage, idle_until)
                 return 3
             if t >= deadline:
                 finish(bool(held))
                 warn_baseline()
                 if held:
                     print_held([(label, text) for _, _, label, text in held])
+                    idle_until = None
                 print(f"ALARM {args.note}".rstrip() + f" (deadline {fmt_deadline(deadline)})")
-                print_next_wait(args, argv, stage)
+                print_next_wait(args, argv, stage, idle_until)
                 return 3
             time.sleep(POLL_S)
     except KeyboardInterrupt:
@@ -669,7 +683,8 @@ def bash_cap_ms() -> int:
 
 
 def next_wait_argv(argv: list) -> list:
-    """The caller's own arguments without the wait form and the one-off replay (--stream, --for, --until, --since)."""
+    """The caller's own arguments without the wait form and the one-off replay (--stream, --for, --until, --since,
+    --idle-until)."""
     out, skip = [], False
     for a in argv:
         if skip:
@@ -677,16 +692,52 @@ def next_wait_argv(argv: list) -> list:
             continue
         if a == "--stream":
             continue
-        if a in ("--for", "--until", "--since"):
+        if a in ("--for", "--until", "--since", "--idle-until"):
             skip = True
             continue
-        if a.startswith(("--for=", "--until=", "--since=")):
+        if a.startswith(("--for=", "--until=", "--since=", "--idle-until=")):
             continue
         out.append(a)
     return out
 
 
-def print_next_wait(args, argv: list, stage: str) -> None:
+def caller_context():
+    """Tokens of the calling Claude session's context, read as the context budget hook reads them; None when unknown."""
+    try:
+        import session_effort
+        path = session_effort.find_transcript(hc.session_id())
+        if path is None:
+            return None
+        hooks = str(hc.BIN.parent / "hooks")
+        if hooks not in sys.path:
+            sys.path.append(hooks)  # last: the hook's own imports, never a shadow of bin/
+        import context_budget
+        return context_budget.context_tokens(path, True)
+    except Exception:  # noqa: BLE001 — a hint, never a failure of the waiter
+        return None
+
+
+def short_idle(stage: str) -> bool:
+    """Whether the caller waits in short segments when idle: its stage is in the trial (AGENT_HUB_SHORT_IDLE_STAGES), it
+    is the stage's registered hub, the stage is not on `watchdog quiet`, and its context is above SHORT_IDLE_MIN_CTX."""
+    if stage not in hc.short_idle_stages() or (hc.root() / stage / "do-not-wake.json").exists():
+        return False
+    try:
+        hit = hc.role_for_caller(stage)
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(hit) and hit[0] == "hub" and (caller_context() or 0) > SHORT_IDLE_MIN_CTX
+
+
+def background_wait(idle_s: int) -> tuple:
+    """(Bash timeout in ms, --for value) of a background wait of `idle_s` seconds, trimmed to the Bash timeout cap."""
+    cap_s = max(2, bash_cap_ms() // 1000)
+    margin = min(300, max(1, cap_s // 10))  # the Bash timeout outlives the wait by this much, inside the cap
+    idle_s = min(idle_s, cap_s - margin)
+    return (idle_s + margin) * 1000, f"{idle_s // 60}m" if idle_s % 60 == 0 else f"{idle_s}s"
+
+
+def print_next_wait(args, argv: list, stage: str, idle_until=None) -> None:
     """The NEXT WAIT line of a Claude hub's journal waiter (see the module doc)."""
     if not args.journal or hc.host_engine() == "codex":
         return
@@ -696,18 +747,25 @@ def print_next_wait(args, argv: list, stage: str) -> None:
         print(f"NEXT WAIT: running in {stage}: {', '.join(busy)[:200]} — one Monitor, timeout_ms {MONITOR_TIMEOUT_MS}: "
               f"jwait {rest} --stream")
         return
+    if short_idle(stage):
+        now = hc.now()
+        end = idle_until or now + dt.timedelta(seconds=IDLE_FOR_S)
+        rest += f" --idle-until {end.isoformat(timespec='seconds')}"  # kept past the end too: no second round without work
+        left = int((end - now).total_seconds())
+        if left >= 60:
+            timeout, span = background_wait(min(SHORT_IDLE_FOR_S, left))
+            print(f"NEXT WAIT: nothing runs in {stage} — short idle waits until {fmt_deadline(end)}, the prompt cache stays "
+                  f"warm; no Monitor; ONE Bash run_in_background: true, timeout {timeout}: jwait {rest} --for {span}")
+            return
     host = caller_host(stage)
     if host == "wakeable" and not open_questions(stage):
         print(f"NEXT WAIT: nothing runs in {stage} — dormant: end the turn with no waiter; the watchdog wakes you on a "
               "line addressed to you")
         return
-    cap_s = max(2, bash_cap_ms() // 1000)
-    margin = min(300, max(1, cap_s // 10))  # the Bash timeout outlives the wait by this much, inside the cap
-    idle_s = min(IDLE_FOR_S, cap_s - margin)
-    span = f"{idle_s // 60}m" if idle_s % 60 == 0 else f"{idle_s}s"
+    timeout, span = background_wait(IDLE_FOR_S)
     print(f"NEXT WAIT: nothing runs in {stage} — no Monitor; ONE Bash run_in_background: true, timeout "
-          f"{(idle_s + margin) * 1000}: jwait {rest} --for {span}"
-          + (f" (to sleep unpinged: watchdog quiet --stage {stage} --reason \"…\")" if host == "desktop" else ""))
+          f"{timeout}: jwait {rest} --for {span}"
+          + (f" (to sleep unpinged: watchdog quiet --stage {stage} --reason \"…\" --for 8h)" if host == "desktop" else ""))
 
 
 def fmt_deadline(t) -> str:

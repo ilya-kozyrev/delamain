@@ -37,6 +37,11 @@ what you would tell the next hub about how to work, with the moment it rests on.
 The takeover promotes the `- lesson:` line (`- rule:`, `Rule:` or `Правило:` are read the same way); an entry without
 one, only a heading and prose, is never promoted.
 
+Three compact forms are read too: an entry as one bullet, `- **L-079 (proposed, hub-35, 03.12)** — what happened. Lesson: the
+instruction` (without `Lesson:` it has no rule line); a verdict led by its lesson, `- L-127 — verdict: helped (hub-56): evidence`; and one
+paragraph of a shift, `- **hub-57, 20.12 — verdicts.** L-059/L-113 (cue) — helped: evidence. L-061 — no effect.` An id that leads a
+heading or a bullet in any other form is not read; the takeover digest names it ("lesson ids not read"): rewrite that entry.
+
 Ids run on from the last one in the file. An id is `L-<digits>` (`L-007`) or carries the stage's prefix, as ask ids do
 (`L-MC-005`): `L-<LETTERS>-<digits>`, capitals only. The check of § 7 accepts both and takes either as an answer. A verdict is `helped | hurt | no effect | confounded`; use `confounded` when
 something else changed in the same shift and you cannot tell.
@@ -49,8 +54,9 @@ The hub derives the status from the verdict lines (`hub takeover` reads them; no
 | verdicts | effect |
 |---|---|
 | `helped` from 2 different shifts, no `hurt` | promotable: the next `hub takeover` promotes it (below) |
-| any `hurt` | retired: it leaves "Open lessons to judge"; the digest lists "retired by hurt: L-…" until you settle it (below) |
-| `no effect`, `confounded`, `ignored`/`skipped`, or two words in one verdict | counts for nothing |
+| any `hurt` said bare, then the evidence: `hurt — …`, `hurt (…)`, `hurt: …` | retired: it leaves "Open lessons to judge"; the digest lists "retired by hurt: L-…" until you settle it (below) |
+| `no effect`, `confounded`, `ignored`/`skipped`, `hurt by omission`, `hurt by absence`, `hurt again` (the rule was not applied, or the slip came back: the rule itself did no harm), or two words in one verdict | counts for nothing |
+| words after `hurt` (`hurt a third time`, `hurt once: …`, `hurt by being repeated`, `hurt by vagueness`): the miss repeating and the rule doing harm read alike | counts for nothing: the lesson stays open to judge. To retire it write the bare form |
 
 ## Promoting a lesson
 
@@ -59,7 +65,9 @@ The hub derives the status from the verdict lines (`hub takeover` reads them; no
 `<hub home>/<stage>/hub-rules.md` (created when absent): the cue, the whole lesson and the source id, e.g.
 `- handing a ready MR to merge-coord: send … (L-003, lessons.md, auto)`; a lesson is never cut. The entry's first `- status:` line becomes
 `- status: promoted: hub-rules.md DATE hub-N (hub takeover)` (one is added under the heading when it has none), and
-the takeover's start line in the journal names the ids. Before planning, read the new lines:
+the takeover's start line in the journal names the ids. In an entry written as one bullet the status is the word in its
+parentheses: the takeover turns `(proposed, hub-4)` into `(promoted, hub-4)` and changes nothing else; where this page
+says to replace a `- status:` line, change that word there. Before planning, read the new lines:
 
 1. A line that reads badly: reword it in place, never longer (the `handoff_size` hook refuses a section over 4 KiB);
    keep its `(L-…, lessons.md, auto)` tail, so that a later `hurt` takes it back.

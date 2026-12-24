@@ -360,4 +360,9 @@ el=$(( $(date +%s) - t0 ))
 check "$rc:$(grep -c 'FYI held max' $O/o23.out)" "0:1" "a held line wakes a long wait after HELD_MAX"
 [ $el -le 20 ]; check $? 0 "…long before the deadline (${el}s)"
 check "$(waited 29 AGENT_HUB_JWAIT_FOR=50m -- --journal --caller d1 --stage stage-a --stream)" ok "--stream without --for waits 29 minutes, not the setting"
+# 12. the start line is on stderr only: a Monitor turns every stdout line into an event, and an armed waiter is no event
+HUB_TAG=hub-16 $B/jwait --journal --stage stage-a --tag hub-16 --stream --settle 0 --for 1s --note quietstart --caller s25 > $O/o25.out 2> $O/o25.err
+grep -q '^jwait \[s25\]: waiting for journal stage-a until ' $O/o25.err; check $? 0 "the start line goes to stderr"
+grep -q 'waiting for' $O/o25.out; check $? 1 "negative: …and not to stdout, which would wake a Monitor"
+grep -q '^ALARM quietstart' $O/o25.out; check $? 0 "control: the ALARM is still on stdout"
 exit $fail

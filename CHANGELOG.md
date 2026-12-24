@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Lessons written as bullets are read.** One stage kept 42 of its 139 lessons as `- **L-079 (proposed, hub-35)** — …` and most
+  verdicts as `- L-127 — verdict: …` or a paragraph per shift; none of them reached the digest or a promotion. They do now, and
+  the takeover digest names ids it cannot read. `hurt by omission`, `hurt by absence` and `hurt again` no longer retire a lesson:
+  they say it was not applied. The next takeover of a stage with such entries may promote several lessons at once.
+- **`pueue status --json` needs a field filter.** pueue keeps the environment of every queued task and its JSON prints it:
+  on 13.12 one raw call put the tokens of other stages into a hub's context. The new hook `env_guard.py` (Claude Code,
+  Codex, agy) refuses the JSON unless the next stage of the pipe names the fields it prints; the refusal shows one.
+  `AGENT_HUB_ENV_GUARD=off` in the hub home turns it off.
+- **`watchdog quiet` cannot lose a question.** It requires an end (`--for 8h` or `--until …`; without one it exits 2), and
+  a QUESTION or URGENT line of another stage's hub wakes a quiet hub while the pause goes on. On 16.12 a pause without an
+  end held two questions for about 22 hours. Markers already written without an end stay in force, are listed "with no
+  end time", and let the same lines through.
+- **Short idle waits, an opt-in trial.** After a pause of more than an hour the prompt cache is gone and a hub re-writes
+  its whole context: about a third of the hubs' cost in the last retro. For the stages named in
+  `AGENT_HUB_SHORT_IDLE_STAGES` (hub home; none by default) `jwait`'s NEXT WAIT gives an idle hub above 100k tokens
+  50-minute waits, 8 h in total. Other stages see no change.
+- **Arming a `jwait` no longer wakes the hub.** The start line `jwait [hub-N]: waiting for …` goes to stderr: a Monitor makes
+  an event of every stdout line, and in two weeks this one caused 324 empty wakes. A command that reads the line from
+  jwait's stdout has to read stderr instead.
 - **A hub's successor follows its model family, and a safeguard's fallback no longer sticks to the chain.** `hub succeed`
   and the autopilot's instruction used to pass on the exact id of the hub's last turn: after a release every chain stayed
   on the old version, and a hub that Claude Code had moved to an older model because a request was flagged handed that

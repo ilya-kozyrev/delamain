@@ -431,7 +431,7 @@ cat > $L <<'MD'
 
 ## L-022 — a hurt after the dash retires the lesson
 - status: proposed
-- verdict (L-022): hub-2, 2026-11-12 — hurt by vagueness: !1204 brief named the gates generically
+- verdict (L-022): hub-2, 2026-11-12 — hurt: !1204 brief named the gates generically
 - verdict (L-022): hub-3, 2026-11-16 — helped: evidence
 
 ## L-023 — shift after the dash
@@ -754,5 +754,120 @@ assert got == ([], [], ["L-001", "L-001 (hand-written line kept: check it)"]), g
 assert rules.read_text(encoding="utf-8") == text.replace("- written by the takeover (L-001, lessons.md, auto)\n", ""), rules.read_text()
 PY
 check $? 0 "reconcile: only the takeover's own line goes; the hand line, the ##<tab> section and the fenced example stay"
+cp $R/lessons.keep $L
+
+# entries as one bullet, verdicts led by their lesson, a paragraph of one shift's verdicts; a slip that came back or a rule nobody
+# applied is no `hurt`; an id in a form the parser does not know is named
+cat > $L <<'MD'
+# Lessons — stage-a
+
+- **L-074 (proposed, hub-34).** Keep a reviewer's checkout until its notes are closed.
+- **L-079 (proposed, hub-35, 03.12)** — a review of a cached value found two blockers. Lesson: when a value is reused, name the
+  moment it must be true.
+- **L-080 (promoted, hub-35).** Three MRs shared files. Lesson: fix the merge order at launch.
+## L-081 — before a walk with a write
+- status: proposed
+- lesson: check the preconditions by one read.
+## L-082 — a rule wider than the defect
+- lesson: state the rule no wider than the defect.
+## L-083 — five shapes of a slip
+- lesson: apply the rule.
+- verdict (hub-1, 01.12): hurt-by-omission — nobody applied it
+- verdict (hub-2, 02.12): hurt-by-absence again — the brief did not name it
+- verdict: hurt again (hub-3 03.12: the same slip)
+- verdict (hub-4, 04.12): helped again — evidence
+## L-084 — a control: a plain hurt
+- lesson: do it.
+- verdict (hub-1, 01.12): hurt — it was wrong again
+
+## hub-56, 19.12 14:20 — verdicts
+- L-079 — verdict: helped (hub-56): six trains (see L-084).
+- L-081/L-080 — verdict: helped (hub-56): twice.
+- L-082 — verdict: hurt where skipped (hub-56): see L-081.
+
+- **hub-57, 20.12 — verdicts.** L-079/L-081 (a value (cached), named) — helped ×3 (a, b), nothing lost. L-082 (wider rule) — hurt again, same shape: round 2. L-074 (keep it) — no effect: L-084 hurt last week. L-080 — helped, then hurt: both.
+- **hub-58, 21.12 — verdicts.** L-082 (wider rule) — hurt once: my rule was wrong.
+
+- L-POOL-001 — an id with no form the parser knows
+### L-12b — a malformed id
+- see L-999 in another file
+MD
+python3 - $B <<'PY'
+import importlib.machinery, importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+loader = importlib.machinery.SourceFileLoader("hubcmd", sys.argv[1] + "/hub")
+hub = importlib.util.module_from_spec(importlib.util.spec_from_loader("hubcmd", loader)); loader.exec_module(hub)
+got = {e[0]: e for e in hub.lessons_entries("stage-a")}
+want = {"L-074": ("proposed", 0, 0), "L-079": ("promotable", 2, 0), "L-080": ("promoted", 1, 0), "L-081": ("promotable", 2, 0),
+        "L-082": ("", 0, 0), "L-083": ("", 1, 0), "L-084": ("retired", 0, 1)}
+assert {k: (v[2], v[3], v[4]) for k, v in got.items()} == want, {k: v[2:5] for k, v in got.items()}
+assert got["L-079"][8] == "when a value is reused, name the moment it must be true.", got["L-079"]
+assert got["L-074"][8] == "" and got["L-074"][1].startswith("Keep a reviewer's checkout"), got["L-074"]
+assert hub.unread_lesson_ids("stage-a") == ["L-POOL-001", "L-12b"], hub.unread_lesson_ids("stage-a")
+line = hub.lessons_digest_line("stage-a")
+assert "2 lesson ids not read" in line and "L-POOL-001, L-12b" in line, line
+assert hub.unread_lesson_ids("stage-a", "## L-001 — a\n- lesson: b\n- L-001 — see it\n") == [], "control: a known id is not named"
+PY
+check $? 0 "lessons as bullets and shift verdicts are read; hurt by omission, by absence, again and once are not; unread ids are named"
+$B/hub takeover --stage stage-a --session $HUB2 --handoff $C/off-filled.md --dry-run > $R/bullet.out 2>&1
+grep -q 'ATTENTION: 2 lesson ids not read' $R/bullet.out; check $? 0 "the takeover digest warns about them"
+# a promotion is read back: a bullet lesson (one line or several) gets the word in its own parentheses, nothing else in
+# it changes, and the 2nd and 3rd takeover promote nothing and leave both files byte for byte (review of #208)
+mkdir -p $R/stage-p
+python3 - $B $R/stage-p <<'PY'
+import importlib.machinery, importlib.util, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+loader = importlib.machinery.SourceFileLoader("hubcmd", sys.argv[1] + "/hub")
+hub = importlib.util.module_from_spec(importlib.util.spec_from_loader("hubcmd", loader)); loader.exec_module(hub)
+d = Path(sys.argv[2]); les, rules = d / "lessons.md", d / "hub-rules.md"
+one = "- **L-080 (proposed, hub-35).** Three MRs shared files. Lesson: fix the merge order at launch.\n"
+many = ("- **L-079 (proposed, hub-35, 03.12)** — a review of a cached value found two blockers. Lesson: when a value is reused,\n"
+        "  name the moment it must be true.\n")
+head = "## L-001 — heading form (control)\n- status: proposed\n- lesson: do the heading thing.\n"
+verdicts = "\n## hub-56 — verdicts\n" + "".join(
+    f"- {lid} — verdict: helped (hub-{n}): a.\n" for lid in ("L-001", "L-079", "L-080") for n in (56, 57))
+before = "# Lessons — stage-p\n\n" + head + "\n" + many + one + verdicts
+les.write_text(before, encoding="utf-8"); rules.write_text("# Rules\n", encoding="utf-8")
+got = hub.promote_lessons("stage-p", "hub-60", False)
+assert got == (["L-001", "L-079", "L-080"], [], []), got
+text, ruled = les.read_bytes(), rules.read_bytes()
+status = {e[0]: e[2] for e in hub.lessons_entries("stage-p")}
+assert status == {"L-001": "promoted", "L-079": "promoted", "L-080": "promoted"}, status
+now = les.read_text(encoding="utf-8")
+assert many.replace("(proposed", "(promoted") in now and one.replace("(proposed", "(promoted") in now, now
+line = next(l for l in now.splitlines(keepends=True) if l.startswith("- status: promoted"))   # the heading entry's
+assert now.replace(line, "- status: proposed\n").replace("(promoted, ", "(proposed, ").replace("(promoted, ", "(proposed, ") == before, now
+assert "name the moment it must be true. (L-079, lessons.md, auto)" in rules.read_text(encoding="utf-8"), rules.read_text()
+for tag in ("hub-61", "hub-62"):
+    got = hub.promote_lessons("stage-p", tag, False)
+    assert got == ([], [], []), (tag, got)
+    assert les.read_bytes() == text and rules.read_bytes() == ruled, (tag, les.read_text(), rules.read_text())
+PY
+check $? 0 "promotion of a bullet lesson is read back: three rounds promote it once and only the word in its parentheses changes"
+# `hurt` retires only when said bare, then the evidence; with words after it (the miss happened again: `hurt a third time`,
+# `hurt once: …`, `hurt by being repeated`) the verdict is ambiguous and the lesson stays open to judge (review of #208)
+python3 - $B <<'PY'
+import importlib.machinery, importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+loader = importlib.machinery.SourceFileLoader("hubcmd", sys.argv[1] + "/hub")
+hub = importlib.util.module_from_spec(importlib.util.spec_from_loader("hubcmd", loader)); loader.exec_module(hub)
+# every shape a verdict is read in; {} is the verdict word and what follows it
+shapes = ("- verdict: hub-3 2026-11-01 {}", "- verdict: hub-3, 2026-11-01 — {}", "- verdict (L-001, hub-3 01.11): {}",
+          "- verdict (hub-3, 01.11): L-001 {}", "- L-001 — verdict: {}", "- **hub-3, 01.11 — verdicts.** L-001 (the cue) — {}")
+ambiguous = ("hurt a third time: the same rule", "hurt a fourth time, cheaply: again", "hurt once: my brief demanded it",
+             "hurt by being repeated: a second post", "hurt once — the rebase ran without await", "hurt, cheaply")
+plain = ("hurt — it broke Z", "hurt (it broke Z)", "hurt: it broke Z", "hurt. It broke Z.", "hurt; it broke Z",
+         "hurt - it broke Z", "hurt")
+bad = []
+for shape in shapes:
+    for words, want in [(w, 0) for w in ambiguous] + [(w, 1) for w in plain]:
+        e = hub.lessons_entries("x", "## L-001 — cue\n- status: proposed\n- lesson: do it.\n\n" + shape.format(words) + "\n")[0]
+        if (e[4], e[2]) != (want, "retired" if want else "proposed"):
+            bad.append((shape.format(words), e[2], e[4]))
+bold = hub.lessons_entries("x", "## L-001 — cue\n- verdict: hub-3 2026-11-01 **hurt** — it broke Z\n")[0]
+assert not bad and bold[4] == 1, (len(bad), bad, bold)
+PY
+check $? 0 "hurt with words after it retires nothing; hurt said bare, then the evidence, still retires"
 cp $R/lessons.keep $L
 exit $fail

@@ -167,7 +167,8 @@ handoffs; procedure and rules in `skills/handoff/references/lessons.md`):
 The status is derived from the verdicts when `hub takeover` reads the file: `helped` from two different shifts and no `hurt`
 is promotable, and the same takeover promotes it: one line in `## Promoted lessons` of the stage `hub-rules.md`, status
 `promoted`; an entry without a rule line (`- lesson:`, `- rule:`, `Rule:`, `Правило:`) or one that would take the section
-over 4 KiB stays promotable and is journaled to the hub. Any `hurt` retires it.
+over 4 KiB stays promotable and is journaled to the hub. Any `hurt` retires it when said bare, the evidence after it
+(`hurt — …`, `hurt (…)`, `hurt: …`); with words after it (`hurt a third time`) it counts for nothing.
 
 **Question register entry** (`questions.md`, kept by `ask`):
 
@@ -197,7 +198,7 @@ one that no rule names any more. `repo` `"*"` guards every repo.
 `- [ ] action | stop: condition | class: local|dev|stage|main|prod [| yes: DATE "owner quote"]`; `prod` needs `yes:`.
 
 **Watchdog files** (written by `watchdog`, `jwait` and `hub takeover`; [docs/monitoring.md](monitoring.md#watchdog-a-hub-that-sleeps-is-woken)):
-`<stage>/do-not-wake.json` is `{"by", "at", "until" (or null), "reason"}`; `<hub home>/.jwait-state/<stage>/<caller>.armed.json` is
+`<stage>/do-not-wake.json` is `{"by", "at", "until" (null only in a marker of an older version), "reason"}`; `<hub home>/.jwait-state/<stage>/<caller>.armed.json` is
 `{"pid", "caller", "stage", "tags", "host_session", "started", "deadline"}` and exists while a journal `jwait` of that caller
 waits; the `hub` record of `roles.json` gains `"host"` (`desktop`, `detached`, `bg` or `term`) at `hub takeover`;
 `<state dir>/watchdog/` holds `state.json` (the episode of each stage's hub, the questions already reported), `lock`, `log.md`,

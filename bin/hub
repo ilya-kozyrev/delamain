@@ -411,6 +411,12 @@ def todo_report(todos: list, width: int = 110) -> str:
 # number is not an id: it would flood § 7.
 LESSON_ID_PAT = r"L-(?:[A-Z]+-)?\d{1,6}"
 LESSON_HEAD_RE = re.compile(rf"^## ({LESSON_ID_PAT})\b\s*(?:[—–-]+\s*)?(.*)$")
+# An entry written as one bullet: `- **L-074 (proposed, hub-34).** <text>`, `- **L-079 (proposed, hub-35, 03.12)** — <text>`.
+# Its rule is what follows `Lesson:`; without one it has no rule text, like a heading with prose only.
+LESSON_BULLET_RE = re.compile(rf"^[-*]\s+\*\*({LESSON_ID_PAT})\s*\(\s*([A-Za-z-]+)[^)]*\)\.?\*\*\.?\s*(?:[—–-]+\s*)?(.*)$")
+LESSON_BULLET_RULE_RE = re.compile(r"(?:^|\s)(?:Lesson|Rule|Правило|Урок):\s*(.*)$")
+# What stands where an entry or a verdict names its lesson: the id of a heading or at the start of a bullet.
+LESSON_LEAD_RE = re.compile(r"^(?:#{1,6}|\s*[-*])\s+\**(L-[\w-]*\d[\w-]*)")
 LESSON_STATUS_RE = re.compile(r"^- status:\s*([A-Za-z-]+)")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
@@ -458,10 +464,22 @@ def outside_markup(text: str) -> list:
 # A verdict line is `- verdict …`; its head (before the first spaced dash) names the shift (hub-N), maybe lessons (`L-002`,
 # `L-001/L-005`, `L-001/002`) and the verdict word. Without a lesson id it is about the entry it sits under.
 LESSON_VERDICT_RE = re.compile(r"^\s*[-*]\s*verdict\b(.*)$", re.IGNORECASE)
+# The same line led by its lesson, `- L-127 — verdict: helped (hub-56): …`, and a paragraph of one shift's verdicts,
+# `- **hub-55, 18.12 22:10 — verdicts.** L-059/L-113 (cue) — helped ×4 (…), …. L-061 (cue) — helped: …`.
+LESSON_LED_VERDICT_RE = re.compile(
+    rf"^\s*[-*]\s*({LESSON_ID_PAT}(?:\s*[/,]\s*{LESSON_ID_PAT})*)\s+[—–-]\s+verdict\b(.*)$", re.IGNORECASE)
+LESSON_SHIFT_VERDICTS_RE = re.compile(r"^\s*[-*]\s*\*\*(hub-\d+)\b[^*]*\bverdicts?\b[^*]*\*\*(.*)$", re.IGNORECASE)
 LESSON_IDS_RE = re.compile(r"\b(L-(?:[A-Z]+-)?)(\d{1,6})((?:/(?:L-(?:[A-Z]+-)?)?\d{1,6})*)\b")
 LESSON_WORDS = r"helped|hurt|no effect|confounded"
 LESSON_WORD_RE = re.compile(rf"\b({LESSON_WORDS})\b", re.IGNORECASE)
-LESSON_NOT_APPLIED_RE = re.compile(r"\b(?:ignored|skipped|not applied)\b", re.IGNORECASE)
+# The lesson was not applied, or the slip it names came back: that says nothing against the rule. `again` only right after
+# `hurt`: `helped again` is a verdict.
+LESSON_NOT_APPLIED_RE = re.compile(
+    r"\b(?:ignored|skipped|not applied|hurt[-\s]+(?:by[-\s]+(?:absence|omission)|again))\b", re.IGNORECASE)
+# `hurt` retires a rule, and in free text it also says the miss happened again (`hurt a third time`, `hurt once: …`, `hurt by
+# being repeated`). So it counts only when said bare, the evidence after it: `hurt — …`, `hurt (…)`, `hurt: …`, `hurt.`.
+# Words after it make the verdict ambiguous: it counts for nothing and the lesson stays open to judge.
+LESSON_HURT_BARE_RE = re.compile(r"[*_`]*\s*(?:$|[.;:()—–]|-(?:\s|$))")
 # One clause of a multi-lesson line: `L-MC-018 helped (…). L-MC-019 helped …`, `…; L-036 helped — …`, `L-005: helped`,
 # `L-004, L-011 no effect`, each at the start of the text or after `.`, `;` or `)`, outside parentheses (`(compare: L-002
 # hurt)` is evidence); the rest of the clause decides: `L-MC-018 hurt when skipped —`, `hurt (not applied)` or
@@ -470,6 +488,10 @@ LESSON_NOT_APPLIED_RE = re.compile(r"\b(?:ignored|skipped|not applied)\b", re.IG
 LESSON_CLAUSE_RE = re.compile(
     rf"(?:^|(?<=[.;)])\s)\s*((?:{LESSON_ID_PAT}(?:/(?:L-(?:[A-Z]+-)?)?\d{{1,6}})*(?:,\s*)?)+):?\s+({LESSON_WORDS})\b",
     re.IGNORECASE)
+# One verdict of such a paragraph: ids, maybe the cue in parentheses, a dash, the word.
+LESSON_SHIFT_CLAUSE_RE = re.compile(
+    rf"(?:^|(?<=[.;,)])\s)\s*({LESSON_ID_PAT}(?:\s*[/,]\s*{LESSON_ID_PAT})*)(?:\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?"
+    rf"\s+[—–-]\s+({LESSON_WORDS})\b", re.IGNORECASE)
 LESSON_SHIFT_RE = re.compile(r"\bhub-\d+\b", re.IGNORECASE)
 LESSON_DATE_RE = re.compile(r"\b\d{4}-\d\d-\d\d\b|(?<![\d.])\d{1,2}\.\d\d(?![\d.])")
 LESSON_PROMOTE_AT = 2   # `helped` from this many different shifts (and no `hurt`) makes a lesson promotable
@@ -493,6 +515,11 @@ def lesson_ids(text: str) -> list:
     return ids
 
 
+def said_plainly(word: str, after: str) -> bool:
+    """Whether a verdict word, followed by `after`, is one to count (LESSON_HURT_BARE_RE; every word but `hurt` is)."""
+    return word.lower() != "hurt" or bool(LESSON_HURT_BARE_RE.match(after))
+
+
 def lesson_verdicts(rest: str) -> list:
     """[([lesson ids], word, shift)] of the text after `- verdict`; [] when the line gives no usable verdict. Used shapes:
     `: hub-35 2026-10-25 helped — …`, `: helped (hub-31, 23.10) — …`, ` (hub-5, 27.10): helped — …`,
@@ -508,14 +535,16 @@ def lesson_verdicts(rest: str) -> list:
              or re.match(r"\s*(hub-\d+)(?:,?\s+[\d.:–-]+)*\s*:", tail, re.IGNORECASE)   # `— hub-49 said: …`)
              or LESSON_DATE_RE.search(head))
     shift = (shift.group(1) if shift.re.groups else shift.group(0)).lower() if shift else "?"   # none: all count as one
-    found, target = list(LESSON_WORD_RE.finditer(head)), head
+    found, target, after = list(LESSON_WORD_RE.finditer(head)), head, ""
     if found:
+        after = head[found[0].end():]
         target = head[:found[0].start()]   # an id after the word is a reference, not the target
     elif m := re.match(rf"\s*({LESSON_WORDS})\b([^:—–]*)", tail, re.IGNORECASE):
         found = [m] + list(LESSON_WORD_RE.finditer(m.group(2)))   # `hub-5, 2026-11-11 — helped: …`: it opens the part
         head += " " + m.group(2)                                       # after the dash; `— hurt then helped:` is two words
+        after = tail[m.end(1):]
     out, words = [], {m.group(1).lower() for m in found}
-    if len(words) == 1 and not LESSON_NOT_APPLIED_RE.search(head):
+    if len(words) == 1 and not LESSON_NOT_APPLIED_RE.search(head) and said_plainly(min(words), after):
         out.append((lesson_ids(target), words.pop(), shift))
     body = re.sub(r"^\s*(?:\([^)]*\))?\s*:?", "", rest)   # `(hub-27, 08–11.11): L-MC-018 helped …`: the first clause
     # a quote in the evidence (`the log says "Done. L-002 hurt"`) starts no clause; it is blanked, offsets kept, only for
@@ -524,9 +553,39 @@ def lesson_verdicts(rest: str) -> list:
     for m in LESSON_CLAUSE_RE.finditer(masked):
         depth = masked[:m.start(1)].count("(") - masked[:m.start(1)].count(")")
         clause = re.split(r"\s[—–]\s|[.;]\s|\)\s+(?=L-)", body[m.end(2):], maxsplit=1)[0]
-        if depth <= 0 and not LESSON_NOT_APPLIED_RE.search(clause) and not LESSON_WORD_RE.search(clause.split("(")[0]):
+        if depth <= 0 and not LESSON_NOT_APPLIED_RE.search(clause) and not LESSON_WORD_RE.search(clause.split("(")[0]) \
+                and said_plainly(m.group(2), body[m.end(2):]):
             out.append((lesson_ids(m.group(1)), m.group(2).lower(), shift))
     return out
+
+
+def shift_verdicts(shift: str, text: str) -> list:
+    """[([lesson ids], word, shift)] of a paragraph of one shift's verdicts (LESSON_SHIFT_VERDICTS_RE). A clause runs to the
+    next verdict; its first part, up to a colon, a period, a semicolon or a parenthesis, is its qualifier: `hurt again, same
+    shape:` and `helped, then hurt:` give no verdict."""
+    masked = re.sub(r'"[^"]*"|«[^»]*»|“[^”]*”', lambda q: " " * len(q.group(0)), text)
+    out = []
+    for m in LESSON_SHIFT_CLAUSE_RE.finditer(masked):
+        clause = re.split(r"[:;(]|\.\s|\s[—–]\s", text[m.start(2):], maxsplit=1)[0]
+        depth = masked[:m.start(1)].count("(") - masked[:m.start(1)].count(")")
+        words = {w.group(1).lower() for w in LESSON_WORD_RE.finditer(clause)}
+        if depth <= 0 and len(words) == 1 and not LESSON_NOT_APPLIED_RE.search(clause) \
+                and said_plainly(m.group(2), text[m.end(2):]):
+            out.append((lesson_ids(m.group(1)), words.pop(), shift.lower()))
+    return out
+
+
+def unread_lesson_ids(stage: str, text: str = None) -> list:
+    """Ids that lead a heading or a bullet of <stage>/lessons.md but belong to no entry the parser reads (a form it does not
+    know), in file order: a lesson nobody would otherwise miss."""
+    entries = lessons_entries(stage, text)
+    if entries is None:
+        return []
+    if text is None:
+        text = lessons_path(stage).read_text(encoding="utf-8", errors="replace")
+    known = {e[0] for e in entries}
+    return list(dict.fromkeys(m.group(1) for _, line in outside_markup(text)
+                              if (m := LESSON_LEAD_RE.match(line)) and m.group(1) not in known))
 
 
 def lessons_entries(stage: str, text: str = None):
@@ -534,7 +593,7 @@ def lessons_entries(stage: str, text: str = None):
     <stage>/lessons.md (or of `text`, read from it), in file order; None when the file is absent or unreadable. Line
     numbers are 1-based. `helped` / `hurt` count the different shifts that gave that verdict. The status word is the first word of
     the entry's first `- status:` line (proposed | confirmed | promoted | retired), "" when it has none, derived from
-    the verdicts: `promoted` and `retired` written by hand stay; otherwise any `hurt` makes it `retired` and `helped`
+    the verdicts: `promoted` and `retired` written by hand stay; otherwise any `hurt` said bare (said_plainly) makes it `retired` and `helped`
     from LESSON_PROMOTE_AT shifts makes it `promotable`. Bytes that are not UTF-8 are replaced: a damaged file must not
     stop a handoff or a takeover."""
     try:
@@ -552,6 +611,12 @@ def lessons_entries(stage: str, text: str = None):
         if m := LESSON_HEAD_RE.match(line):
             out.append([m.group(1), m.group(2).strip(), "", lineno, 0, ""])
             current = m.group(1)
+        elif m := LESSON_BULLET_RE.match(line):
+            body, status = m.group(3).strip(), m.group(2).lower()
+            rule = LESSON_BULLET_RULE_RE.search(body)
+            out.append([m.group(1), (body[:rule.start()] if rule else body).strip(), status, lineno, 0,
+                        rule.group(1).strip() if rule else ""])
+            current, in_lesson = None, bool(rule)   # one line is the whole entry: a verdict under it names its lesson
         elif line.startswith("## "):   # another section: a verdict without an id there belongs to no lesson
             current = None
         elif out and current and not out[-1][2] and (m := LESSON_STATUS_RE.match(line)):
@@ -560,6 +625,14 @@ def lessons_entries(stage: str, text: str = None):
                                                       or not listed and not evidence
                                                       and LESSON_TEXT_MID_RE.search(LESSON_EVIDENCE_RE.sub("", line))):
             out[-1][5], in_lesson = m.group(1).strip(), True
+        elif m := LESSON_SHIFT_VERDICTS_RE.match(line):
+            for ids, word, shift in shift_verdicts(m.group(1), m.group(2)):
+                for lid in ids:
+                    shifts.setdefault(lid, {}).setdefault(word, set()).add(shift)
+        elif m := LESSON_LED_VERDICT_RE.match(line):
+            for _, word, shift in lesson_verdicts(m.group(2))[:1]:   # the leading ids are the target, whatever follows
+                for lid in lesson_ids(m.group(1)):
+                    shifts.setdefault(lid, {}).setdefault(word, set()).add(shift)
         elif m := LESSON_VERDICT_RE.match(line):
             for ids, word, shift in lesson_verdicts(m.group(1)):
                 for lid in ids or ([current] if current else []):
@@ -667,7 +740,10 @@ def planned_promotion(stage: str, tag: str, snap: tuple, rules_path: Path) -> tu
                         "lesson in lessons.md by hand, or retire or merge a line there)")
             continue
         rules = candidate
-        if e[7]:
+        head = lines[e[6] - 1]
+        if LESSON_BULLET_RE.match(head.rstrip("\r\n")):   # a bullet's status is the word in its parentheses; a
+            lines[e[6] - 1] = re.sub(rf"(\*\*{e[0]}\s*\(\s*)[A-Za-z-]+", r"\g<1>promoted", head, count=1)   # status line
+        elif e[7]:   # under its first line would not be read back and would cut a wrapped rule in two
             lines[e[7] - 1] = status
         else:   # no `- status:` line: one goes right under the heading
             lines[e[6] - 1] = lines[e[6] - 1].rstrip("\n") + "\n" + status
@@ -678,7 +754,7 @@ def planned_promotion(stage: str, tag: str, snap: tuple, rules_path: Path) -> tu
 def promote_lessons(stage: str, tag: str, dry_run: bool) -> tuple:
     """Promote every promotable lesson of <stage>/lessons.md (helped from LESSON_PROMOTE_AT shifts, no hurt): its whole
     line in the `## Promoted lessons` section of <stage>/hub-rules.md and the entry's status `promoted: hub-rules.md
-    DATE hub-N`; first, the rule line of a lesson that got a `hurt` (or a written `retired`) leaves the section. Returns
+    DATE hub-N` (a bullet entry: the word in its parentheses becomes `promoted`); first, the rule line of a lesson that got a `hurt` (or a written `retired`) leaves the section. Returns
     ([ids promoted, or that would be on a dry run], [ids left promotable, with why], [ids whose line left]). Never
     raises: a takeover does not stop on it.
     Both files have other writers and no lock (a hub that still runs may append a `hurt` verdict by hand), so the plan
@@ -733,6 +809,9 @@ def lessons_digest_line(stage: str) -> str:
         if ids:
             line += f"; {label}: " + ", ".join(ids[:3]) + (f", … {len(ids) - 3} more" if len(ids) > 3 else "")
             acting = True
+    if unread := unread_lesson_ids(stage):
+        line += (f"; ATTENTION: {len(unread)} lesson ids not read, their form is unknown (write `## L-001 — cue`): "
+                 + ", ".join(unread[:5]) + (f", … {len(unread) - 5} more" if len(unread) > 5 else ""))
     return line + ("; what to do: skills/handoff/references/lessons.md § Promoting a lesson" if acting else "")
 
 

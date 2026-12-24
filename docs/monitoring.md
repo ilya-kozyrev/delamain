@@ -238,9 +238,13 @@ requires that consumer to be installed and validated; fixture protocol controls 
 - **What it may stop.** Besides the stop before a resume, only the background session of a hub that is retired in its
   stage and live nowhere (R7, below), after it has been quiet for the wake-after time. Never `claude rm`, never a
   session that is a live role, a pending successor or named by a running takeover in any stage of any known home.
-- **Do-not-wake marker.** `watchdog quiet --stage S --reason "…" [--for 8h | --until HH:MM|ISO]` writes
+- **Do-not-wake marker.** `watchdog quiet --stage S --reason "…" --for 8h` (or `--until HH:MM|ISO`; an end is required) writes
   `<stage>/do-not-wake.json` (who, when, until, reason); `watchdog quiet --stage S --clear` removes it; `watchdog quiet`
-  alone lists every stage's marker. A marked stage gets no R3/R4 wake and no notification; R1 and R2 still write. An
+  alone lists every stage's marker. A marked stage gets no R3/R4 wake and no notification; R1 and R2 still write.
+  One thing passes the marker: a line of another stage's hub with the word QUESTION or URGENT (`tell --question`,
+  `tell --urgent`) wakes the hub by the ordinary rules, or notifies the owner when the hub cannot be woken; the pause
+  goes on after it. A marker without an end, written before one was required, stays in force (it may be the owner's
+  word) and is listed "with no end time" until `--for`, `--until` or `--clear` settles it; the same lines pass it. An
   expired marker is removed by the next tick. The `hub takeover` digest shows an active marker.
 - **One wake per episode.** An episode starts when the hub needs waking and ends when it shows activity after the last
   action, or nothing waits any more. The first wake is at once; later attempts wait 15, 30, 60, 120, 240 minutes
@@ -370,6 +374,9 @@ hub is stopped and the task with it: it is stopped, and `claude --bg --resume <i
 never stopped by R7: the report line is the whole of it.
 
 ### Dormant hubs
+
+A stage in the trial of short idle waits (`AGENT_HUB_SHORT_IDLE_STAGES`, [reference](reference.md#settings)) goes dormant only
+after its 8 hours of 50-minute waits.
 
 When nothing runs in a stage (no agent, no `await`, no open owner question), `jwait`'s NEXT WAIT on a `claude --bg` hub
 (watchdog on) says *dormant*: the hub ends its turn with no waiter and costs nothing; R3 wakes it on the next

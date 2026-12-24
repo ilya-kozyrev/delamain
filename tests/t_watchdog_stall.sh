@@ -47,7 +47,7 @@ nowake(){  # STAGE WHY: one daytime tick wakes nobody and writes no stall line
 bhub sst $(U 1)
 for m in 0 5 30 120 300 480; do tick sst $m; done
 check "$(resumed)" 1 "stall: a hub silent 150 min with nothing running is woken once across six daytime ticks"
-stall_text | grep -q "nothing runs in sst: continue the plan, or \`watchdog quiet --reason …\`, or \`roles retire hub\`"
+stall_text | grep -q "nothing runs in sst: continue the plan, or \`watchdog quiet --reason … --for 8h\`, or \`roles retire hub\`"
 check $? 0 "stall: …with the text that names the three ways out"
 check "$(J sst | count 'woke hub-4 .*nothing runs')" 1 "stall: …and one journal line"
 check "$(count sst < "$R/notify.log")" 0 "stall: …and no notification (the wake worked)"
