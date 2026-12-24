@@ -431,7 +431,7 @@ cat > $L <<'MD'
 
 ## L-022 — a hurt after the dash retires the lesson
 - status: proposed
-- verdict (L-022): hub-2, 2026-11-12 — hurt by vagueness: !1204 brief named the gates generically
+- verdict (L-022): hub-2, 2026-11-12 — hurt: !1204 brief named the gates generically
 - verdict (L-022): hub-3, 2026-11-16 — helped: evidence
 
 ## L-023 — shift after the dash
@@ -799,7 +799,7 @@ loader = importlib.machinery.SourceFileLoader("hubcmd", sys.argv[1] + "/hub")
 hub = importlib.util.module_from_spec(importlib.util.spec_from_loader("hubcmd", loader)); loader.exec_module(hub)
 got = {e[0]: e for e in hub.lessons_entries("stage-a")}
 want = {"L-074": ("proposed", 0, 0), "L-079": ("promotable", 2, 0), "L-080": ("promoted", 1, 0), "L-081": ("promotable", 2, 0),
-        "L-082": ("retired", 0, 1), "L-083": ("", 1, 0), "L-084": ("retired", 0, 1)}
+        "L-082": ("", 0, 0), "L-083": ("", 1, 0), "L-084": ("retired", 0, 1)}
 assert {k: (v[2], v[3], v[4]) for k, v in got.items()} == want, {k: v[2:5] for k, v in got.items()}
 assert got["L-079"][8] == "when a value is reused, name the moment it must be true.", got["L-079"]
 assert got["L-074"][8] == "" and got["L-074"][1].startswith("Keep a reviewer's checkout"), got["L-074"]
@@ -808,7 +808,7 @@ line = hub.lessons_digest_line("stage-a")
 assert "2 lesson ids not read" in line and "L-POOL-001, L-12b" in line, line
 assert hub.unread_lesson_ids("stage-a", "## L-001 — a\n- lesson: b\n- L-001 — see it\n") == [], "control: a known id is not named"
 PY
-check $? 0 "lessons as bullets and shift verdicts are read; hurt by omission, by absence and again are not; unread ids are named"
+check $? 0 "lessons as bullets and shift verdicts are read; hurt by omission, by absence, again and once are not; unread ids are named"
 $B/hub takeover --stage stage-a --session $HUB2 --handoff $C/off-filled.md --dry-run > $R/bullet.out 2>&1
 grep -q 'ATTENTION: 2 lesson ids not read' $R/bullet.out; check $? 0 "the takeover digest warns about them"
 # a promotion is read back: a bullet lesson (one line or several) gets the word in its own parentheses, nothing else in
@@ -845,5 +845,29 @@ for tag in ("hub-61", "hub-62"):
     assert les.read_bytes() == text and rules.read_bytes() == ruled, (tag, les.read_text(), rules.read_text())
 PY
 check $? 0 "promotion of a bullet lesson is read back: three rounds promote it once and only the word in its parentheses changes"
+# `hurt` retires only when said bare, then the evidence; with words after it (the miss happened again: `hurt a third time`,
+# `hurt once: …`, `hurt by being repeated`) the verdict is ambiguous and the lesson stays open to judge (review of #208)
+python3 - $B <<'PY'
+import importlib.machinery, importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+loader = importlib.machinery.SourceFileLoader("hubcmd", sys.argv[1] + "/hub")
+hub = importlib.util.module_from_spec(importlib.util.spec_from_loader("hubcmd", loader)); loader.exec_module(hub)
+# every shape a verdict is read in; {} is the verdict word and what follows it
+shapes = ("- verdict: hub-3 2026-11-01 {}", "- verdict: hub-3, 2026-11-01 — {}", "- verdict (L-001, hub-3 01.11): {}",
+          "- verdict (hub-3, 01.11): L-001 {}", "- L-001 — verdict: {}", "- **hub-3, 01.11 — verdicts.** L-001 (the cue) — {}")
+ambiguous = ("hurt a third time: the same rule", "hurt a fourth time, cheaply: again", "hurt once: my brief demanded it",
+             "hurt by being repeated: a second post", "hurt once — the rebase ran without await", "hurt, cheaply")
+plain = ("hurt — it broke Z", "hurt (it broke Z)", "hurt: it broke Z", "hurt. It broke Z.", "hurt; it broke Z",
+         "hurt - it broke Z", "hurt")
+bad = []
+for shape in shapes:
+    for words, want in [(w, 0) for w in ambiguous] + [(w, 1) for w in plain]:
+        e = hub.lessons_entries("x", "## L-001 — cue\n- status: proposed\n- lesson: do it.\n\n" + shape.format(words) + "\n")[0]
+        if (e[4], e[2]) != (want, "retired" if want else "proposed"):
+            bad.append((shape.format(words), e[2], e[4]))
+bold = hub.lessons_entries("x", "## L-001 — cue\n- verdict: hub-3 2026-11-01 **hurt** — it broke Z\n")[0]
+assert not bad and bold[4] == 1, (len(bad), bad, bold)
+PY
+check $? 0 "hurt with words after it retires nothing; hurt said bare, then the evidence, still retires"
 cp $R/lessons.keep $L
 exit $fail

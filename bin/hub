@@ -476,6 +476,10 @@ LESSON_WORD_RE = re.compile(rf"\b({LESSON_WORDS})\b", re.IGNORECASE)
 # `hurt`: `helped again` is a verdict.
 LESSON_NOT_APPLIED_RE = re.compile(
     r"\b(?:ignored|skipped|not applied|hurt[-\s]+(?:by[-\s]+(?:absence|omission)|again))\b", re.IGNORECASE)
+# `hurt` retires a rule, and in free text it also says the miss happened again (`hurt a third time`, `hurt once: …`, `hurt by
+# being repeated`). So it counts only when said bare, the evidence after it: `hurt — …`, `hurt (…)`, `hurt: …`, `hurt.`.
+# Words after it make the verdict ambiguous: it counts for nothing and the lesson stays open to judge.
+LESSON_HURT_BARE_RE = re.compile(r"[*_`]*\s*(?:$|[.;:()—–]|-(?:\s|$))")
 # One clause of a multi-lesson line: `L-MC-018 helped (…). L-MC-019 helped …`, `…; L-036 helped — …`, `L-005: helped`,
 # `L-004, L-011 no effect`, each at the start of the text or after `.`, `;` or `)`, outside parentheses (`(compare: L-002
 # hurt)` is evidence); the rest of the clause decides: `L-MC-018 hurt when skipped —`, `hurt (not applied)` or
@@ -511,6 +515,11 @@ def lesson_ids(text: str) -> list:
     return ids
 
 
+def said_plainly(word: str, after: str) -> bool:
+    """Whether a verdict word, followed by `after`, is one to count (LESSON_HURT_BARE_RE; every word but `hurt` is)."""
+    return word.lower() != "hurt" or bool(LESSON_HURT_BARE_RE.match(after))
+
+
 def lesson_verdicts(rest: str) -> list:
     """[([lesson ids], word, shift)] of the text after `- verdict`; [] when the line gives no usable verdict. Used shapes:
     `: hub-35 2026-10-25 helped — …`, `: helped (hub-31, 23.10) — …`, ` (hub-5, 27.10): helped — …`,
@@ -526,14 +535,16 @@ def lesson_verdicts(rest: str) -> list:
              or re.match(r"\s*(hub-\d+)(?:,?\s+[\d.:–-]+)*\s*:", tail, re.IGNORECASE)   # `— hub-49 said: …`)
              or LESSON_DATE_RE.search(head))
     shift = (shift.group(1) if shift.re.groups else shift.group(0)).lower() if shift else "?"   # none: all count as one
-    found, target = list(LESSON_WORD_RE.finditer(head)), head
+    found, target, after = list(LESSON_WORD_RE.finditer(head)), head, ""
     if found:
+        after = head[found[0].end():]
         target = head[:found[0].start()]   # an id after the word is a reference, not the target
     elif m := re.match(rf"\s*({LESSON_WORDS})\b([^:—–]*)", tail, re.IGNORECASE):
         found = [m] + list(LESSON_WORD_RE.finditer(m.group(2)))   # `hub-5, 2026-11-11 — helped: …`: it opens the part
         head += " " + m.group(2)                                       # after the dash; `— hurt then helped:` is two words
+        after = tail[m.end(1):]
     out, words = [], {m.group(1).lower() for m in found}
-    if len(words) == 1 and not LESSON_NOT_APPLIED_RE.search(head):
+    if len(words) == 1 and not LESSON_NOT_APPLIED_RE.search(head) and said_plainly(min(words), after):
         out.append((lesson_ids(target), words.pop(), shift))
     body = re.sub(r"^\s*(?:\([^)]*\))?\s*:?", "", rest)   # `(hub-27, 08–11.11): L-MC-018 helped …`: the first clause
     # a quote in the evidence (`the log says "Done. L-002 hurt"`) starts no clause; it is blanked, offsets kept, only for
@@ -542,7 +553,8 @@ def lesson_verdicts(rest: str) -> list:
     for m in LESSON_CLAUSE_RE.finditer(masked):
         depth = masked[:m.start(1)].count("(") - masked[:m.start(1)].count(")")
         clause = re.split(r"\s[—–]\s|[.;]\s|\)\s+(?=L-)", body[m.end(2):], maxsplit=1)[0]
-        if depth <= 0 and not LESSON_NOT_APPLIED_RE.search(clause) and not LESSON_WORD_RE.search(clause.split("(")[0]):
+        if depth <= 0 and not LESSON_NOT_APPLIED_RE.search(clause) and not LESSON_WORD_RE.search(clause.split("(")[0]) \
+                and said_plainly(m.group(2), body[m.end(2):]):
             out.append((lesson_ids(m.group(1)), m.group(2).lower(), shift))
     return out
 
@@ -557,7 +569,8 @@ def shift_verdicts(shift: str, text: str) -> list:
         clause = re.split(r"[:;(]|\.\s|\s[—–]\s", text[m.start(2):], maxsplit=1)[0]
         depth = masked[:m.start(1)].count("(") - masked[:m.start(1)].count(")")
         words = {w.group(1).lower() for w in LESSON_WORD_RE.finditer(clause)}
-        if depth <= 0 and len(words) == 1 and not LESSON_NOT_APPLIED_RE.search(clause):
+        if depth <= 0 and len(words) == 1 and not LESSON_NOT_APPLIED_RE.search(clause) \
+                and said_plainly(m.group(2), text[m.end(2):]):
             out.append((lesson_ids(m.group(1)), words.pop(), shift.lower()))
     return out
 
@@ -580,7 +593,7 @@ def lessons_entries(stage: str, text: str = None):
     <stage>/lessons.md (or of `text`, read from it), in file order; None when the file is absent or unreadable. Line
     numbers are 1-based. `helped` / `hurt` count the different shifts that gave that verdict. The status word is the first word of
     the entry's first `- status:` line (proposed | confirmed | promoted | retired), "" when it has none, derived from
-    the verdicts: `promoted` and `retired` written by hand stay; otherwise any `hurt` makes it `retired` and `helped`
+    the verdicts: `promoted` and `retired` written by hand stay; otherwise any `hurt` said bare (said_plainly) makes it `retired` and `helped`
     from LESSON_PROMOTE_AT shifts makes it `promotable`. Bytes that are not UTF-8 are replaced: a damaged file must not
     stop a handoff or a takeover."""
     try:

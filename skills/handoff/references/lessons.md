@@ -54,8 +54,9 @@ The hub derives the status from the verdict lines (`hub takeover` reads them; no
 | verdicts | effect |
 |---|---|
 | `helped` from 2 different shifts, no `hurt` | promotable: the next `hub takeover` promotes it (below) |
-| any `hurt` | retired: it leaves "Open lessons to judge"; the digest lists "retired by hurt: L-…" until you settle it (below) |
+| any `hurt` said bare, then the evidence: `hurt — …`, `hurt (…)`, `hurt: …` | retired: it leaves "Open lessons to judge"; the digest lists "retired by hurt: L-…" until you settle it (below) |
 | `no effect`, `confounded`, `ignored`/`skipped`, `hurt by omission`, `hurt by absence`, `hurt again` (the rule was not applied, or the slip came back: the rule itself did no harm), or two words in one verdict | counts for nothing |
+| words after `hurt` (`hurt a third time`, `hurt once: …`, `hurt by being repeated`, `hurt by vagueness`): the miss repeating and the rule doing harm read alike | counts for nothing: the lesson stays open to judge. To retire it write the bare form |
 
 ## Promoting a lesson
 
