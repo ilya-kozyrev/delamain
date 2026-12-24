@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Arming a `jwait` no longer wakes the hub.** The start line `jwait [hub-N]: waiting for …` goes to stderr: a Monitor makes
+  an event of every stdout line, and in two weeks this one caused 324 empty wakes. A command that reads the line from
+  jwait's stdout has to read stderr instead.
 - **A hub's successor follows its model family, and a safeguard's fallback no longer sticks to the chain.** `hub succeed`
   and the autopilot's instruction used to pass on the exact id of the hub's last turn: after a release every chain stayed
   on the old version, and a hub that Claude Code had moved to an older model because a request was flagged handed that

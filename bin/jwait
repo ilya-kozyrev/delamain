@@ -48,7 +48,8 @@ waiter is not woken); without it (an alarm, a --file wait) in <caller>.alarm.jso
 With --journal it also looks, every 10 s, for a headless agent of the stage whose process is gone without a result
 (killed, not stopped by `agent stop`) and journals `EXIT <role>: killed (no result)` once, so the line wakes you.
 --stream: after each batch, print it and keep waiting until the deadline (default --for 29m: a Monitor lives at most
-30 minutes); a batch is one Monitor event, the deadline ALARM ends the stream.
+30 minutes); a batch is one Monitor event, the deadline ALARM ends the stream. The start line (`waiting for …`) goes to
+stderr, which wakes nobody.
 NEXT WAIT (Claude host, --journal): when a run ends, a last line says how to wait next, so the hub does not reason
 about it: a Monitor stream while something of the stage runs (a live headless agent, an `await` supervisor), else ONE
 long background wait (idle: up to 8h, inside the Bash timeout cap BASH_MAX_TIMEOUT_MS, 2h unset). An idle hub then costs
@@ -552,7 +553,9 @@ def main(argv: list) -> int:
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _terminate)
     write_armed(caller, stage, args.tag, deadline, kind)
-    print(f"jwait [{caller}]: waiting for {', '.join(what) or 'the deadline only'} until {fmt_deadline(deadline)}", flush=True)
+    # stderr: a Monitor makes an event of every stdout line, and this one is no news to the hub that armed it
+    print(f"jwait [{caller}]: waiting for {', '.join(what) or 'the deadline only'} until {fmt_deadline(deadline)}",
+          file=sys.stderr, flush=True)
 
     watch = DeadAgentWatch(stage) if args.journal else None
     try:
