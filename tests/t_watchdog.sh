@@ -747,6 +747,8 @@ echo '[1, 2]' > "$R/.state/watchdog/state.json"
 check "$(tick)" 0 "M4: a state that is not even an object — the tick exits 0"
 
 # M4 (nested): a corrupt value inside a stage's state resets that stage, with one stderr line; the next tick is normal
+# (the reset keeps only the quiet memory, `looked_at` and `quiet_seen`: tests/t_watchdog_quiet.sh)
+state_keys(){ python3 -c "import json,sys;print(*sorted(json.load(open(sys.argv[1]))['stages'][sys.argv[2]]))" "$R/.state/watchdog/state.json" "$1"; }
 B83=$(U 83); mk_bhub sm5 $B83; FX jline sm5 16 "[exec-1] DONE a line is waiting"
 reset_log; tick > /dev/null; check "$(resumed)" 1 "M4 nested: first wake"
 python3 - "$R/.state/watchdog/state.json" <<'PY'
@@ -756,7 +758,7 @@ json.dump(d, open(sys.argv[1], "w"))
 PY
 reset_log; check "$(tick)" 0 "M4 nested: hub.episode = 5 — the tick exits 0"
 grep -q "watchdog: stage sm5: state reset after" "$R/tick.out"; check $? 0 "M4 nested: …one stderr line names the stage and the error"
-check "$(state_val stages sm5)" "{}" "M4 nested: …the stage's state was reset, the corrupt value not saved back"
+check "$(state_keys sm5)" "looked_at" "M4 nested: …the stage's state was reset, the corrupt value not saved back"
 reset_log; check "$(tick)" 0 "M4 nested: the next tick exits 0"
 grep -q "state reset after" "$R/tick.out"; check $? 1 "M4 nested negative: …with no error this time"
 check "$(resumed)" 1 "M4 nested: …and handles the stage normally (the hub is woken)"
@@ -766,7 +768,7 @@ d = json.load(open(sys.argv[1])); d["stages"]["sm5"]["r2_sent"] = 7; d["stages"]
 json.dump(d, open(sys.argv[1], "w"))
 PY
 check "$(tick)" 0 "M4 nested: r2_sent not a dict, attempts not an int — the tick exits 0"
-check "$(state_val stages sm5)" "{}" "M4 nested: …the stage's state is reset again"
+check "$(state_keys sm5)" "looked_at" "M4 nested: …the stage's state is reset again"
 
 # ---------------------------------------------------------------- never a successor, and one broken stage does not stop the rest
 mkdir -p "$R/sbad"; echo '{' > "$R/sbad/roles.json"
