@@ -101,6 +101,12 @@ Waiting is **one** `jwait`, using the shell harness rather than a polling loop.
   `run_in_background` wait of up to 8 hours (inside `BASH_MAX_TIMEOUT_MS`; 2 h when it is unset). On 26.10 an idle
   hub under a Monitor woke every 29 minutes all night to say "nothing new", two or three calls over its context
   each; a long wait costs one cache re-write when the next line comes. A held line ends a long wait after 30 minutes.
+  **Short idle waits (a trial, off unless the stage is named in `AGENT_HUB_SHORT_IDLE_STAGES` of the hub home's
+  config.json; the owner switches it on, never the hub):** a cache re-write over a large context costs more than ten
+  reads of it, so an idle hub above 100k tokens gets a NEXT WAIT of 50 minutes instead, again and again for 8 hours in
+  total. Arm it exactly, `--idle-until` included (it carries the end of the 8 hours); at its `ALARM` with nothing new,
+  arm the next one and end the turn: no status check, no message. After the 8 hours, or on `watchdog quiet`, the usual
+  long or dormant wait returns; a delivered line starts a new count.
   The watchdog, not an alarm, wakes a hub whose process died or whose lines wait with no waiter.
 
 A stopped `jwait` loses no lines once its caller has run before: the next one delivers them.

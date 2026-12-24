@@ -371,6 +371,9 @@ never stopped by R7: the report line is the whole of it.
 
 ### Dormant hubs
 
+A stage in the trial of short idle waits (`AGENT_HUB_SHORT_IDLE_STAGES`, [reference](reference.md#settings)) goes dormant only
+after its 8 hours of 50-minute waits.
+
 When nothing runs in a stage (no agent, no `await`, no open owner question), `jwait`'s NEXT WAIT on a `claude --bg` hub
 (watchdog on) says *dormant*: the hub ends its turn with no waiter and costs nothing; R3 wakes it on the next
 line addressed to it. A dormant `claude --bg` hub idle for 2 h is stopped through R7's last look (role kept, stage open);

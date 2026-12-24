@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Short idle waits, an opt-in trial.** After a pause of more than an hour the prompt cache is gone and a hub re-writes
+  its whole context: about a third of the hubs' cost in the last retro. For the stages named in
+  `AGENT_HUB_SHORT_IDLE_STAGES` (hub home; none by default) `jwait`'s NEXT WAIT gives an idle hub above 100k tokens
+  50-minute waits, 8 h in total. Other stages see no change.
 - **Arming a `jwait` no longer wakes the hub.** The start line `jwait [hub-N]: waiting for …` goes to stderr: a Monitor makes
   an event of every stdout line, and in two weeks this one caused 324 empty wakes. A command that reads the line from
   jwait's stdout has to read stderr instead.
