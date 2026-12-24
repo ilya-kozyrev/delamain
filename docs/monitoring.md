@@ -249,6 +249,8 @@ requires that consumer to be installed and validated; fixture protocol controls 
   in time: written since its last tick over the stage (a laptop that slept, a watchdog that was not running between two
   ticks), or passed by an earlier tick (the hub was busy, a wake is being retried). The first tick after an upgrade has
   no last tick on record, so only the age counts. As for any waiting line, the journals of yesterday and today are read.
+  After a usage limit of the hub's own turn the wake paths differ: a `claude --bg`, Codex or app-native hub is still woken
+  for such a line once the limit has reset, a headless hub is not (`agent send` refuses it and the owner gets `wake failed`).
   A marker without an end, written before one was required, stays in force (it may be the owner's
   word) and is listed "with no end time" until `--for`, `--until` or `--clear` settles it; the same lines pass it. An
   expired marker is removed by the next tick. The `hub takeover` digest shows an active marker.

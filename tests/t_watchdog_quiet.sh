@@ -154,4 +154,39 @@ FX jline sf 2 "[elsewhere-hub-2] @hub QUESTION while the hub is busy"
 check "$(woken sf)" 0 "busy: not woken now"
 FX rows "$FAKE_WD_ROWS" b0000006 "$(sid b0000006)" background idle "$R/cwd"
 check "$(AGENT_HUB_WATCHDOG_NOW=$(at 420) woken sf)" 1 "busy: …and the question is not lost 7 h later"
+# …nor when it waited for a busy hub before the pause was set: the hub goes quiet 7 h later without having read it
+bghub sg "$(sid b0000007)"; FX backdate sg 3000; FX rows "$FAKE_WD_ROWS" b0000007 "$(sid b0000007)" background busy "$R/cwd"
+FX jline sg 2 "[elsewhere-hub-2] @hub QUESTION asked before the pause"
+check "$(woken sg)" 0 "before the pause: the busy hub is not woken"
+printf '{"by":"hub-4","at":"2026-10-14T17:52:51+03:00","until":null,"reason":"asleep"}\n' > "$R/sg/do-not-wake.json"
+FX rows "$FAKE_WD_ROWS" b0000007 "$(sid b0000007)" background idle "$R/cwd"
+check "$(AGENT_HUB_WATCHDOG_NOW=$(at 420) woken sg)" 1 "before the pause: …and the question passes the pause set 7 h later"
+
+# the same while a successor's takeover is pending: the hub stage is not quiet yet and the wake rules do not run
+bghub sj "$(sid b0000010)"; FX backdate sj 3000
+printf '{"pending":{"id":"%s","n":5,"at":"%s"}}\n' "$(sid c0000001)" "$(at 0)" > "$R/sj/auto-handoff.json"
+FX jline sj 2 "[elsewhere-hub-2] @hub QUESTION asked during a handoff"
+check "$(woken sj)" 0 "pending handoff: nothing is started"
+rm "$R/sj/auto-handoff.json"
+printf '{"by":"hub-4","at":"2026-10-14T17:52:51+03:00","until":null,"reason":"asleep"}\n' > "$R/sj/do-not-wake.json"
+check "$(AGENT_HUB_WATCHDOG_NOW=$(at 420) woken sj)" 1 "pending handoff: …the question still passes the pause set 7 h later"
+
+# ---------------------------------------------------------------- a tick that fails on a stage keeps what was judged
+# broken STAGE: one tick over the stage with a registry of a wrong shape, then the registry is put back
+broken(){
+  cp "$R/$1/roles.json" "$R/roles.kept"; printf '{"roles":{"hub":"not a record"}}\n' > "$R/$1/roles.json"
+  WD run --stage "$1" > "$R/broken.out" 2>&1; cp "$R/roles.kept" "$R/$1/roles.json"
+  grep -q 'state reset after' "$R/broken.out"; check $? 0 "failed tick ($1): control, the stage's tick did fail"
+}
+oldmarker sh b0000008; FX rows "$FAKE_WD_ROWS" b0000008 "$(sid b0000008)" background busy "$R/cwd"
+FX jline sh 2 "[elsewhere-hub-2] @hub QUESTION seen before the failure"
+check "$(woken sh)" 0 "failed tick: the busy hub is not woken"
+broken sh
+FX rows "$FAKE_WD_ROWS" b0000008 "$(sid b0000008)" background idle "$R/cwd"
+check "$(AGENT_HUB_WATCHDOG_NOW=$(at 420) woken sh)" 1 "failed tick: a line already passed still passes 7 h later"
+oldmarker si b0000009
+AGENT_HUB_WATCHDOG_NOW=$(at -600) WD run --stage si > /dev/null 2>&1
+AGENT_HUB_WATCHDOG_NOW=$(at -540) broken si
+FX jline si 480 "[elsewhere-hub-2] @hub QUESTION written after the last good look"
+check "$(woken si)" 1 "failed tick: the last good look is kept"
 exit $fail

@@ -795,6 +795,18 @@ def quiet_pass_lines(tick: Tick, stage: str, rec: dict) -> list:
     return out
 
 
+def quiet_memory(st) -> dict:
+    """What a failed tick keeps of a stage's state, when its form is right: the lines quiet_pass_lines already passed and
+    the last good look. Without them only a line's age counts, and a question that waited past it is dropped."""
+    st = st if isinstance(st, dict) else {}
+    out = {}
+    if isinstance(st.get("quiet_seen"), dict):
+        out["quiet_seen"] = {k: v for k, v in st["quiet_seen"].items() if isinstance(v, str)}
+    if parse_ts(st.get("looked_at")):
+        out["looked_at"] = st["looked_at"]
+    return out
+
+
 def night_work(tick: Tick, stage: str):
     """(since, queue) when open night-queue items have waited inside AGENT_HUB_NIGHT for WAKE_AFTER, else None."""
     if not flag("AGENT_HUB_WATCHDOG_NIGHT_QUEUE"):
@@ -1549,6 +1561,9 @@ def run_stage(tick: Tick, stage: str) -> None:
         return
     if rec:
         rule_r6(tick, stage)
+        # judged while young on a stage that is not quiet too: a question that waited for a busy hub (or a takeover)
+        # still passes a pause set hours later
+        quiet_pass_lines(tick, stage, rec)
     pend = pending_handoff(stage)
     if pend:
         age = (tick.now - (parse_ts(pend.get("at")) or tick.now)).total_seconds()
@@ -2408,7 +2423,7 @@ def cmd_run(a) -> int:
                 tick.say(stage, "error", f"{type(e).__name__}: {first_line(str(e))}")
                 # what the stage's state held may be what broke it (a hand-edited or damaged value): start it clean,
                 # and never save the corrupt value back, or every later tick fails on it again
-                tick.state["stages"][stage] = {}
+                tick.state["stages"][stage] = quiet_memory(tick.state["stages"].get(stage))
                 print(f"watchdog: stage {stage}: state reset after {type(e).__name__}: {first_line(str(e))}", file=sys.stderr)
         try:
             rule_r7(tick)
