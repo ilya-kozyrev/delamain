@@ -411,6 +411,12 @@ def todo_report(todos: list, width: int = 110) -> str:
 # number is not an id: it would flood § 7.
 LESSON_ID_PAT = r"L-(?:[A-Z]+-)?\d{1,6}"
 LESSON_HEAD_RE = re.compile(rf"^## ({LESSON_ID_PAT})\b\s*(?:[—–-]+\s*)?(.*)$")
+# An entry written as one bullet: `- **L-074 (proposed, hub-34).** <text>`, `- **L-079 (proposed, hub-35, 03.12)** — <text>`.
+# Its rule is what follows `Lesson:`; without one it has no rule text, like a heading with prose only.
+LESSON_BULLET_RE = re.compile(rf"^[-*]\s+\*\*({LESSON_ID_PAT})\s*\(\s*([A-Za-z-]+)[^)]*\)\.?\*\*\.?\s*(?:[—–-]+\s*)?(.*)$")
+LESSON_BULLET_RULE_RE = re.compile(r"(?:^|\s)(?:Lesson|Rule|Правило|Урок):\s*(.*)$")
+# What stands where an entry or a verdict names its lesson: the id of a heading or at the start of a bullet.
+LESSON_LEAD_RE = re.compile(r"^(?:#{1,6}|\s*[-*])\s+\**(L-[\w-]*\d[\w-]*)")
 LESSON_STATUS_RE = re.compile(r"^- status:\s*([A-Za-z-]+)")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
@@ -458,10 +464,18 @@ def outside_markup(text: str) -> list:
 # A verdict line is `- verdict …`; its head (before the first spaced dash) names the shift (hub-N), maybe lessons (`L-002`,
 # `L-001/L-005`, `L-001/002`) and the verdict word. Without a lesson id it is about the entry it sits under.
 LESSON_VERDICT_RE = re.compile(r"^\s*[-*]\s*verdict\b(.*)$", re.IGNORECASE)
+# The same line led by its lesson, `- L-127 — verdict: helped (hub-56): …`, and a paragraph of one shift's verdicts,
+# `- **hub-55, 18.12 22:10 — verdicts.** L-059/L-113 (cue) — helped ×4 (…), …. L-061 (cue) — helped: …`.
+LESSON_LED_VERDICT_RE = re.compile(
+    rf"^\s*[-*]\s*({LESSON_ID_PAT}(?:\s*[/,]\s*{LESSON_ID_PAT})*)\s+[—–-]\s+verdict\b(.*)$", re.IGNORECASE)
+LESSON_SHIFT_VERDICTS_RE = re.compile(r"^\s*[-*]\s*\*\*(hub-\d+)\b[^*]*\bverdicts?\b[^*]*\*\*(.*)$", re.IGNORECASE)
 LESSON_IDS_RE = re.compile(r"\b(L-(?:[A-Z]+-)?)(\d{1,6})((?:/(?:L-(?:[A-Z]+-)?)?\d{1,6})*)\b")
 LESSON_WORDS = r"helped|hurt|no effect|confounded"
 LESSON_WORD_RE = re.compile(rf"\b({LESSON_WORDS})\b", re.IGNORECASE)
-LESSON_NOT_APPLIED_RE = re.compile(r"\b(?:ignored|skipped|not applied)\b", re.IGNORECASE)
+# The lesson was not applied, or the slip it names came back: that says nothing against the rule. `again` only right after
+# `hurt`: `helped again` is a verdict.
+LESSON_NOT_APPLIED_RE = re.compile(
+    r"\b(?:ignored|skipped|not applied|hurt[-\s]+(?:by[-\s]+(?:absence|omission)|again))\b", re.IGNORECASE)
 # One clause of a multi-lesson line: `L-MC-018 helped (…). L-MC-019 helped …`, `…; L-036 helped — …`, `L-005: helped`,
 # `L-004, L-011 no effect`, each at the start of the text or after `.`, `;` or `)`, outside parentheses (`(compare: L-002
 # hurt)` is evidence); the rest of the clause decides: `L-MC-018 hurt when skipped —`, `hurt (not applied)` or
@@ -470,6 +484,10 @@ LESSON_NOT_APPLIED_RE = re.compile(r"\b(?:ignored|skipped|not applied)\b", re.IG
 LESSON_CLAUSE_RE = re.compile(
     rf"(?:^|(?<=[.;)])\s)\s*((?:{LESSON_ID_PAT}(?:/(?:L-(?:[A-Z]+-)?)?\d{{1,6}})*(?:,\s*)?)+):?\s+({LESSON_WORDS})\b",
     re.IGNORECASE)
+# One verdict of such a paragraph: ids, maybe the cue in parentheses, a dash, the word.
+LESSON_SHIFT_CLAUSE_RE = re.compile(
+    rf"(?:^|(?<=[.;,)])\s)\s*({LESSON_ID_PAT}(?:\s*[/,]\s*{LESSON_ID_PAT})*)(?:\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?"
+    rf"\s+[—–-]\s+({LESSON_WORDS})\b", re.IGNORECASE)
 LESSON_SHIFT_RE = re.compile(r"\bhub-\d+\b", re.IGNORECASE)
 LESSON_DATE_RE = re.compile(r"\b\d{4}-\d\d-\d\d\b|(?<![\d.])\d{1,2}\.\d\d(?![\d.])")
 LESSON_PROMOTE_AT = 2   # `helped` from this many different shifts (and no `hurt`) makes a lesson promotable
@@ -529,6 +547,34 @@ def lesson_verdicts(rest: str) -> list:
     return out
 
 
+def shift_verdicts(shift: str, text: str) -> list:
+    """[([lesson ids], word, shift)] of a paragraph of one shift's verdicts (LESSON_SHIFT_VERDICTS_RE). A clause runs to the
+    next verdict; its first part, up to a colon, a period, a semicolon or a parenthesis, is its qualifier: `hurt again, same
+    shape:` and `helped, then hurt:` give no verdict."""
+    masked = re.sub(r'"[^"]*"|«[^»]*»|“[^”]*”', lambda q: " " * len(q.group(0)), text)
+    out = []
+    for m in LESSON_SHIFT_CLAUSE_RE.finditer(masked):
+        clause = re.split(r"[:;(]|\.\s|\s[—–]\s", text[m.start(2):], maxsplit=1)[0]
+        depth = masked[:m.start(1)].count("(") - masked[:m.start(1)].count(")")
+        words = {w.group(1).lower() for w in LESSON_WORD_RE.finditer(clause)}
+        if depth <= 0 and len(words) == 1 and not LESSON_NOT_APPLIED_RE.search(clause):
+            out.append((lesson_ids(m.group(1)), words.pop(), shift.lower()))
+    return out
+
+
+def unread_lesson_ids(stage: str, text: str = None) -> list:
+    """Ids that lead a heading or a bullet of <stage>/lessons.md but belong to no entry the parser reads (a form it does not
+    know), in file order: a lesson nobody would otherwise miss."""
+    entries = lessons_entries(stage, text)
+    if entries is None:
+        return []
+    if text is None:
+        text = lessons_path(stage).read_text(encoding="utf-8", errors="replace")
+    known = {e[0] for e in entries}
+    return list(dict.fromkeys(m.group(1) for _, line in outside_markup(text)
+                              if (m := LESSON_LEAD_RE.match(line)) and m.group(1) not in known))
+
+
 def lessons_entries(stage: str, text: str = None):
     """[(id, cue, status word, helped, hurt, status as written, heading line, status line or 0, lesson text)] of
     <stage>/lessons.md (or of `text`, read from it), in file order; None when the file is absent or unreadable. Line
@@ -552,6 +598,12 @@ def lessons_entries(stage: str, text: str = None):
         if m := LESSON_HEAD_RE.match(line):
             out.append([m.group(1), m.group(2).strip(), "", lineno, 0, ""])
             current = m.group(1)
+        elif m := LESSON_BULLET_RE.match(line):
+            body, status = m.group(3).strip(), m.group(2).lower()
+            rule = LESSON_BULLET_RULE_RE.search(body)
+            out.append([m.group(1), (body[:rule.start()] if rule else body).strip(), status, lineno, 0,
+                        rule.group(1).strip() if rule else ""])
+            current, in_lesson = None, bool(rule)   # one line is the whole entry: a verdict under it names its lesson
         elif line.startswith("## "):   # another section: a verdict without an id there belongs to no lesson
             current = None
         elif out and current and not out[-1][2] and (m := LESSON_STATUS_RE.match(line)):
@@ -560,6 +612,14 @@ def lessons_entries(stage: str, text: str = None):
                                                       or not listed and not evidence
                                                       and LESSON_TEXT_MID_RE.search(LESSON_EVIDENCE_RE.sub("", line))):
             out[-1][5], in_lesson = m.group(1).strip(), True
+        elif m := LESSON_SHIFT_VERDICTS_RE.match(line):
+            for ids, word, shift in shift_verdicts(m.group(1), m.group(2)):
+                for lid in ids:
+                    shifts.setdefault(lid, {}).setdefault(word, set()).add(shift)
+        elif m := LESSON_LED_VERDICT_RE.match(line):
+            for _, word, shift in lesson_verdicts(m.group(2))[:1]:   # the leading ids are the target, whatever follows
+                for lid in lesson_ids(m.group(1)):
+                    shifts.setdefault(lid, {}).setdefault(word, set()).add(shift)
         elif m := LESSON_VERDICT_RE.match(line):
             for ids, word, shift in lesson_verdicts(m.group(1)):
                 for lid in ids or ([current] if current else []):
@@ -733,6 +793,9 @@ def lessons_digest_line(stage: str) -> str:
         if ids:
             line += f"; {label}: " + ", ".join(ids[:3]) + (f", … {len(ids) - 3} more" if len(ids) > 3 else "")
             acting = True
+    if unread := unread_lesson_ids(stage):
+        line += (f"; ATTENTION: {len(unread)} lesson ids not read, their form is unknown (write `## L-001 — cue`): "
+                 + ", ".join(unread[:5]) + (f", … {len(unread) - 5} more" if len(unread) > 5 else ""))
     return line + ("; what to do: skills/handoff/references/lessons.md § Promoting a lesson" if acting else "")
 
 

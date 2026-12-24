@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Lessons written as bullets are read.** One stage kept 42 of its 139 lessons as `- **L-079 (proposed, hub-35)** — …` and most
+  verdicts as `- L-127 — verdict: …` or a paragraph per shift; none of them reached the digest or a promotion. They do now, and
+  the takeover digest names ids it cannot read. `hurt by omission`, `hurt by absence` and `hurt again` no longer retire a lesson:
+  they say it was not applied. The next takeover of a stage with such entries may promote several lessons at once.
 - **`pueue status --json` needs a field filter.** pueue keeps the environment of every queued task and its JSON prints it:
   on 13.12 one raw call put the tokens of other stages into a hub's context. The new hook `env_guard.py` (Claude Code,
   Codex, agy) refuses the JSON unless the next stage of the pipe names the fields it prints; the refusal shows one.

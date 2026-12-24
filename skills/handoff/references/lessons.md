@@ -37,6 +37,11 @@ what you would tell the next hub about how to work, with the moment it rests on.
 The takeover promotes the `- lesson:` line (`- rule:`, `Rule:` or `Правило:` are read the same way); an entry without
 one, only a heading and prose, is never promoted.
 
+Three compact forms are read too: an entry as one bullet, `- **L-079 (proposed, hub-35, 03.12)** — what happened. Lesson: the
+instruction` (without `Lesson:` it has no rule line); a verdict led by its lesson, `- L-127 — verdict: helped (hub-56): evidence`; and one
+paragraph of a shift, `- **hub-57, 20.12 — verdicts.** L-059/L-113 (cue) — helped: evidence. L-061 — no effect.` An id that leads a
+heading or a bullet in any other form is not read; the takeover digest names it ("lesson ids not read"): rewrite that entry.
+
 Ids run on from the last one in the file. An id is `L-<digits>` (`L-007`) or carries the stage's prefix, as ask ids do
 (`L-MC-005`): `L-<LETTERS>-<digits>`, capitals only. The check of § 7 accepts both and takes either as an answer. A verdict is `helped | hurt | no effect | confounded`; use `confounded` when
 something else changed in the same shift and you cannot tell.
@@ -50,7 +55,7 @@ The hub derives the status from the verdict lines (`hub takeover` reads them; no
 |---|---|
 | `helped` from 2 different shifts, no `hurt` | promotable: the next `hub takeover` promotes it (below) |
 | any `hurt` | retired: it leaves "Open lessons to judge"; the digest lists "retired by hurt: L-…" until you settle it (below) |
-| `no effect`, `confounded`, `ignored`/`skipped`, or two words in one verdict | counts for nothing |
+| `no effect`, `confounded`, `ignored`/`skipped`, `hurt by omission`, `hurt by absence`, `hurt again` (the rule was not applied, or the slip came back: the rule itself did no harm), or two words in one verdict | counts for nothing |
 
 ## Promoting a lesson
 
