@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Many open sessions, one agent-top collection.** Every session with the mod ran its own `agent-top --json` every 15 s; with
+  eleven hubs open that kept about two cores busy with one answer. The mod's polls now pass the new `--max-age S`: a snapshot
+  of the same question taken by any session at most S seconds ago is printed instead of collecting (12 s for the status
+  line, 2 s for an open pane), and while one process collects the others wait for its answer. A refresh you ask for still
+  collects, and `agent-top --json` without the flag is unchanged.
+
 ## 1.0.34 — 2026-12-25
 
 - **A quiet headless hub is woken by another hub's question.** 1.0.33 let a QUESTION or URGENT line through a

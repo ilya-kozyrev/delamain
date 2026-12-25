@@ -102,7 +102,7 @@ export type Snapshot = {
 
 export type FeedItem = { at: string | null; kind: string; sub: boolean; tool: string | null; text: string; detail: string | null }
 
-export type Card = { agent: Agent | null; feed: FeedItem[]; fetchedAt: number }
+export type Card = { agent: Agent | null; feed: FeedItem[]; fetchedAt: number; generated_at: string }
 
 /**
  * The line the card draws where its feed has no rows: the CLI's answer still pending, why the last call failed (the
@@ -295,7 +295,7 @@ export function parseCard(stdout: string, dirName: string, fetchedAt: number): C
     detail: typeof it.detail === 'string' ? it.detail : null,
   }))
   const wanted = str(data.feed.agent, dirName)
-  return { agent: rows.find(a => a.dir_name === wanted) ?? rows.find(a => a.dir_name === dirName) ?? null, feed, fetchedAt }
+  return { agent: rows.find(a => a.dir_name === wanted) ?? rows.find(a => a.dir_name === dirName) ?? null, feed, fetchedAt, generated_at: str(data.generated_at) }
 }
 
 // ---------------------------------------------------------------- the command's arguments
@@ -383,6 +383,32 @@ export function isOwnCommand(command: string, pluginName: string): boolean {
 
 export const TICK_MS = 3000
 export const IDLE_MS = 15000
+
+/**
+ * `--max-age` of a poll, seconds: how old a snapshot taken for another session may be. Under the poll's own period, so a
+ * session alone never gets its own last answer back; a refresh the person asked for passes none and collects.
+ */
+export const WATCH_MAX_AGE_S = (IDLE_MS - TICK_MS) / 1000
+export const PANE_MAX_AGE_S = TICK_MS / 1000 - 1
+
+/**
+ * When the data of an answer read at `now` was taken: the next status line poll is due IDLE_MS after that, not after the
+ * read, so a shared snapshot is not shown for longer than an own one. An unusable or implausible stamp counts as `now`.
+ */
+export function takenAt(s: { generated_at: string }, now: number): number {
+  const at = Date.parse(s.generated_at)
+  return at <= now && now - at <= IDLE_MS ? at : now
+}
+
+/**
+ * Whether `next` was taken before what is shown: another session's collection that began before this one's forced refresh.
+ * It is dropped, or a closed stage would come back for a tick and its toasts repeat. Over a minute apart is a clock that
+ * was set back, not that race.
+ */
+export function isOlder(next: { generated_at: string }, shown: { generated_at: string } | null): boolean {
+  const gap = shown ? Date.parse(shown.generated_at) - Date.parse(next.generated_at) : 0
+  return gap > 0 && gap <= 60_000
+}
 
 export type Plan = { watch: boolean; extra: 'card' | 'all' | null } // 'all': the pane's own list (--all, or named stages)
 

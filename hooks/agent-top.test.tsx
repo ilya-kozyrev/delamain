@@ -17,6 +17,7 @@ import {
   ctxPercent,
   glyphOf,
   idleStages,
+  isOlder,
   isOwnCommand,
   journalColor,
   levelColor,
@@ -37,6 +38,7 @@ import {
   stageSelector,
   statusText,
   tagColor,
+  takenAt,
   taskText,
   windowAround,
 } from './agent-top-model'
@@ -633,6 +635,88 @@ test('planRun: every tick while the pane shows the list, every 15 s otherwise, t
   expect(planRun({ ...base, isOpen: true, view: 'card', hasTarget: true })).toEqual({ watch: false, extra: 'card' })
   expect(planRun({ ...base, isOpen: true, view: 'card', hasTarget: true, lastWatchAt: 85000 })).toEqual({ watch: true, extra: 'card' })
   expect(planRun({ ...base, isOpen: true, view: 'journal' })).toEqual({ watch: true, extra: null })
+})
+
+test('takenAt and isOlder: the age of a shared snapshot counts, an implausible stamp does not', async () => {
+  const at = (s: number) => ({ generated_at: new Date(1_000_000 + s * 1000).toISOString() })
+  const now = 1_000_000 + 100_000
+  expect(takenAt(at(90), now)).toBe(now - 10_000)
+  expect(takenAt(at(100), now)).toBe(now)
+  for (const bad of [at(60), at(130), { generated_at: '' }]) expect(takenAt(bad, now)).toBe(now) // old, future, none
+  expect(isOlder(at(90), at(95))).toBe(true)
+  expect(isOlder(at(95), at(95))).toBe(false)
+  expect(isOlder(at(95), null)).toBe(false)
+  expect(isOlder(at(0), at(95))).toBe(false) // the clock was set back: the new data is taken
+  expect(isOlder({ generated_at: '' }, at(95))).toBe(false)
+})
+
+/** A session whose polls are logged as argv tails; `answer` answers them. */
+async function polled($: Engine, on: On, answer: (args: string[]) => ReturnType<typeof ran>, toasts: string[] = []): Promise<{ clock: ReturnType<typeof mock.clock>; calls: string[] }> {
+  const clock = mock.clock(on)
+  const calls: string[] = []
+  on('command.register', REGISTERED)
+  on('session.surfaces', () => ({ value: ['terminal', 'mobile'] }))
+  stubPaneRecord(on)
+  on('ui.toast', ($, e) => (toasts.push(e.text), { value: undefined }))
+  on('ui.status', DONE_VOID)
+  on('process.run', ($, e) => {
+    const args = e.argv.slice(1)
+    calls.push(args.join(' '))
+    return answer(args)
+  })
+  on('session.start', () => ({ cwd: '/work' }))
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  return { clock, calls }
+}
+
+test('polls accept a shared snapshot: 12 s for the status line, 2 s for an open pane; a refresh the person asked for collects', async ($, on) => {
+  const { clock, calls } = await polled($, on, () => ran(snapshot([agent()])))
+  await clock.advance(3000)
+  await clock.advance(15000)
+  expect(calls).toEqual(['--json --max-age 12', '--json --max-age 12'])
+
+  calls.length = 0
+  await run($, '', 'agent-top') // opened by hand
+  expect(calls).toEqual(['--json'])
+  await clock.advance(3000)
+  expect(calls).toEqual(['--json', '--json --max-age 2'])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'open:stage-a/worker' })
+  expect(calls.at(-1)).toBe('--json --agent worker --stage stage-a --feed 30')
+  await clock.advance(3000)
+  expect(calls).toContain('--json --agent worker --stage stage-a --feed 30 --max-age 2')
+})
+
+test('an older CLI that does not know --max-age: the call is repeated without it, and it is not sent again', async ($, on) => {
+  const { clock, calls } = await polled($, on, args =>
+    args.includes('--max-age')
+      ? ran('', 2, 'usage: agent-top [-h] [--json]\nagent-top: error: unrecognized arguments: --max-age 12\n')
+      : ran(snapshot([agent()])),
+  )
+  await clock.advance(3000)
+  expect(calls).toEqual(['--json --max-age 12', '--json'])
+  await clock.advance(15000)
+  expect(calls).toEqual(['--json --max-age 12', '--json', '--json'])
+})
+
+test('a shared snapshot taken before the one shown is dropped: an agent does not come back and toast twice', async ($, on) => {
+  const live = snapshot([agent()], { generated_at: '2026-10-04T12:00:00+00:00' })
+  const done = snapshot([agent({ state: 'done', alive: false, action: null, result: DONE })], { generated_at: '2026-10-04T12:00:04+00:00' })
+  const toasts: string[] = []
+  let json = live
+  const { clock, calls } = await polled($, on, () => ran(json), toasts)
+  await clock.advance(3000)
+  for (const next of [done, live, done]) {
+    json = next
+    await clock.advance(15000)
+  }
+  expect(toasts).toEqual(['✓ worker · stage-a finished'])
+
+  json = live // dropped, so it does not count as a look: the next tick asks again, not the one 15 s later
+  await clock.advance(15000)
+  const n = calls.length
+  await clock.advance(3000)
+  expect(calls.length).toBe(n + 1)
 })
 
 test('notices, status text and toast cap on parsed snapshots', async () => {
