@@ -224,6 +224,44 @@ def flights():
     chk("taking a lock refreshes its time", f.ask() is None and f.lock is not None and time.time() - f.lock_paths[0].stat().st_mtime < 60)
 
 
+def slower():
+    """A collection slower than max-age + the wait (a loaded machine): the waiters take its answer when it comes."""
+    slow(8)
+    got = [finish(p) for p in [start("--max-age", "1", env={"AGENT_TOP_SHARE_WAIT_S": "7"}) for _ in range(6)]]
+    same = max(sum(r[1] == o[1] for r in got) for o in got)
+    chk(f"a collection slower than max-age + wait: at most one of six waiters collects beside it, the others get its answer ({collected()} collections, {same} alike)",
+        all(r[0] == 0 and roles(r[1]) == ["one"] for r in got) and collected() <= 2 and same >= 5)
+
+
+def ages():
+    """How old an answer a waiter takes: as old as the collection ran (the monotonic clock: a sleep does not count), with a bound."""
+    import pathlib, re
+    sys.path.insert(0, sys.argv[1])
+    import shared_snapshot as sh
+    os.environ["AGENT_TOP_SHARE_WAIT_S"] = "0.3"
+    folder = pathlib.Path(tmp, "shared")
+    folder.mkdir()
+    fl = lambda: sh.Flight(folder, "k" * 64, 12.0)
+
+    def taken(ran, ago):
+        """Whether a waiter takes a snapshot begun `ago` s ago by a collection that ran for `ran` s."""
+        f = fl()
+        f.path.write_bytes(b"")
+        f.began = time.monotonic() - ran
+        f.publish("x", time.time() - ago)
+        return fl()._read(came=time.time() - 5) == "x"
+
+    chk("a waiter takes a 35 s collection, up to max-age older than it ran", taken(35, 35) and taken(35, 45) and not taken(35, 50))
+    chk("a sleep during the collection does not count as its run", taken(35, 35) and not taken(35, 3600))
+    chk("however long it ran, the age is bounded", taken(55, 65) and not taken(300, 300))
+    with open(os.path.join(sys.argv[1], "..", "hooks", "agent-top.tsx")) as fh:
+        limit = int(re.search(r"CALL_TIMEOUT_MS = (\d+)", fh.read())[1]) / 1000
+    del os.environ["AGENT_TOP_SHARE_WAIT_S"]
+    first, late = fl().waits
+    chk(f"default waits ({first:g} + {late:g} s): within the mod's {limit:g} s, and a 35 s collection is not doubled",
+        35 + 5 <= first <= limit - 10 and first + late <= limit)
+
+
 def environment():
     """Every variable a collection asks for is in the key or in ENV_ELSEWHERE: a new read must be put in one of them."""
     trace = r"""
@@ -277,7 +315,7 @@ globals()[group]()
 sys.exit(1 if fails else 0)
 PY
 # the groups share nothing (each has its own homes and `ps` log), so they run side by side
-GROUPS_="parallel separate settings corrupt foreign killed hung flights environment limits"
+GROUPS_="parallel separate settings corrupt foreign killed hung slower ages flights environment limits"
 for g in $GROUPS_; do
   mkdir "$S/$g"
   python3 "$S/probe.py" "$B" "$S/$g" "$g" > "$S/$g.out" 2>&1 &
