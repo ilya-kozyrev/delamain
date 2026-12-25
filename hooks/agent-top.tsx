@@ -18,7 +18,9 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import {
+  PANE_MAX_AGE_S,
   TICK_MS,
+  WATCH_MAX_AGE_S,
   agentKey,
   capToasts,
   clip,
@@ -29,6 +31,7 @@ import {
   idleStages,
   inStages,
   isBare,
+  isOlder,
   isOwnCommand,
   notices,
   oneLine,
@@ -42,6 +45,7 @@ import {
   sameTarget,
   stageSelector,
   statusText,
+  takenAt,
 } from './agent-top-model'
 import type { Agent, Card, CommandArgs, Memory, Snapshot, Target, View } from './agent-top-model'
 import { drawPane } from './agent-top-view'
@@ -99,10 +103,19 @@ let closeNote: { text: string; isError: boolean; isWarn?: boolean } | null = nul
 
 // ---------------------------------------------------------------- data
 
-async function callCli($: Api, args: string[]): Promise<Called> {
+let hasMaxAge = true // false once this plugin's CLI refused --max-age (an older one): the polls then collect, as before it
+
+/** `bin/agent-top <args>`; `maxAgeS`: a snapshot another session took at most that long ago will do (null: collect anew). */
+async function callCli($: Api, args: string[], maxAgeS: number | null = null): Promise<Called> {
   const bin = `${$.plugin.root}/bin/agent-top`
+  const isShared = maxAgeS !== null && hasMaxAge
+  const argv = [bin, ...args, ...(isShared ? ['--max-age', String(maxAgeS)] : [])]
   try {
-    const r = await $.process.run([bin, ...args], { timeoutMs: CALL_TIMEOUT_MS, env: { PYTHONDONTWRITEBYTECODE: '1' } })
+    const r = await $.process.run(argv, { timeoutMs: CALL_TIMEOUT_MS, env: { PYTHONDONTWRITEBYTECODE: '1' } })
+    if (isShared && r.exitCode === 2 && /unrecognized arguments:.*--max-age/.test(r.stderr)) {
+      hasMaxAge = false
+      return callCli($, args)
+    }
     if (r.exitCode === 127) return { ok: false, error: `${SKILL_HINT} (${bin} cannot run)`, isMissing: true }
     if (r.exitCode !== 0) return { ok: false, error: firstLine(r.stderr) || `agent-top exited with ${r.exitCode}`, isMissing: false }
     return { ok: true, stdout: r.stdout }
@@ -180,8 +193,9 @@ function giveUp($: Api, message: string): void {
 const paneSnap = (): Snapshot | null => ((isAll || stages.length > 0) && allSnap ? allSnap : snap)
 
 function applyWatch($: Api, s: Snapshot): void {
+  lastWatchAt = takenAt(s, s.fetchedAt)
+  if (isOlder(s, snap)) return
   snap = s
-  lastWatchAt = s.fetchedAt
   showCounts($)
   if (memory !== null) for (const t of capToasts(notices(memory, s))) $.ui.toast(t)
   memory = remember(s, memory ?? undefined)
@@ -191,6 +205,7 @@ async function runOnce($: Api, isForce: boolean): Promise<void> {
   const now = await $.clock.now()
   const plan = planRun({ now, lastWatchAt, isOpen, view, isAll, hasStages: stages.length > 0, hasTarget: target !== null, force: isForce })
   if (!plan.watch && plan.extra === null) return
+  const paneAge = isForce ? null : PANE_MAX_AGE_S
   const errors: string[] = []
   let isGone = false
   const note = (c: Called & { ok: false }): void => {
@@ -200,13 +215,14 @@ async function runOnce($: Api, isForce: boolean): Promise<void> {
   // each answer is drawn as it comes, not after the calls that follow it
   if (plan.extra === 'card' && target) {
     const t = target
-    const c = await callCli($, ['--json', ...(isAll ? ['--all'] : []), '--agent', t.dirName, '--stage', t.sel ?? t.stage, '--feed', '30'])
+    const c = await callCli($, ['--json', ...(isAll ? ['--all'] : []), '--agent', t.dirName, '--stage', t.sel ?? t.stage, '--feed', '30'], paneAge)
     if (c.ok === false && c.isMissing) note(c)
     else if (sameTarget(target, t)) {
       // the card's own failure shows in its feed area (feedNote), not as the pane's error line
       if (c.ok) {
         try {
-          card = parseCard(c.stdout, t.dirName, now)
+          const next = parseCard(c.stdout, t.dirName, now)
+          if (!isOlder(next, card)) card = next
           cardError = null
         } catch (err) {
           cardError = err instanceof Error ? err.message : String(err)
@@ -215,10 +231,11 @@ async function runOnce($: Api, isForce: boolean): Promise<void> {
     }
     $.ui.invalidate('ui.render')
   } else if (plan.extra === 'all' && !isGone) {
-    const c = await callCli($, ['--json', ...(isAll ? ['--all'] : []), ...stages.flatMap(s => ['--stage', s])])
+    const c = await callCli($, ['--json', ...(isAll ? ['--all'] : []), ...stages.flatMap(s => ['--stage', s])], paneAge)
     if (c.ok) {
       try {
-        allSnap = parseSnapshot(c.stdout, now)
+        const next = parseSnapshot(c.stdout, now)
+        if (!isOlder(next, allSnap)) allSnap = next
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err))
       }
@@ -226,7 +243,7 @@ async function runOnce($: Api, isForce: boolean): Promise<void> {
     $.ui.invalidate('ui.render')
   }
   if (plan.watch && !isGone) {
-    const c = await callCli($, ['--json'])
+    const c = await callCli($, ['--json'], isForce ? null : isOpen && plan.extra === null ? PANE_MAX_AGE_S : WATCH_MAX_AGE_S)
     if (c.ok) {
       try {
         applyWatch($, parseSnapshot(c.stdout, now))

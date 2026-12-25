@@ -3,7 +3,7 @@
 
   agent-top [--stage S ...] [--all] [--interval 1.5] [--read-only]   interactive (curses)
   agent-top --once [--stage S ...] [--all] [--width N] [--agent R] [--lines N]   text picture, no curses
-  agent-top --json [--stage S ...] [--all] [--agent R] [--feed N]     the same data for scripts
+  agent-top --json [--stage S ...] [--all] [--agent R] [--feed N] [--max-age S]   the same data for scripts
   (no terminal — a Bash tool, a pipe: --agent / --feed / --lines without --json act as --once, --feed setting --lines)
   agent-top --widget [--stage S ...] [--all]                          HTML fragment of the snapshot (host CSS variables, no scripts)
 
@@ -48,7 +48,10 @@ parsed, a log over $AGENT_TOP_SCAN_MAX bytes (8 MB) is scanned from its tail and
 The offsets and what was read up to them outlive the process in a cache, <state dir>/agent-top/cache.sqlite (state dir:
 $AGENT_HUB_STATE_DIR, else <hub home>/.state; bin/topcache.py), so a new `--json` (the mod runs one every few seconds)
 reads only what the logs gained since the last one; AGENT_TOP_CACHE=0 reads everything afresh and writes no cache.
-Files of agents are never opened for writing; that cache is the only file agent-top writes.
+--json --max-age S prints a snapshot of the same question that any process took at most S seconds ago, and waits for one being
+taken instead of collecting beside it (the mod's polls; bin/shared_snapshot.py): <state dir>/agent-top/shared/. Without
+the flag every call collects.
+Files of agents are never opened for writing; agent-top writes only its own files under <state dir>/agent-top/.
 Cost: a Claude agent's is the latest cumulative `total_cost_usd` of each of its sessions, summed over sessions; a Codex
 agent's tokens are the latest cumulative count of each of its threads (a count seen before any init is its own bucket and
 makes the total `partial`). `spend` (--json, and a line in --once) is the
@@ -76,6 +79,7 @@ import importlib.machinery
 import importlib.util
 import json
 import locale
+import math
 import os
 import re
 import shutil
@@ -89,7 +93,56 @@ from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import hubcore as hc  # noqa: E402
-import agy_worker
+
+STALE_S = 300                     # a live agent silent this long is flagged "quiet"
+
+
+def parse_args(argv: list) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="agent-top", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--stage", action="append", help="stage (repeatable; a bare name matches it in every home, `name · label` in one); default: every stage of every known home that has agents or roles")
+    p.add_argument("--all", action="store_true", help="also finished agents older than 24 h and the archive folders of old runs")
+    p.add_argument("--once", action="store_true", help="print a text picture and exit")
+    p.add_argument("--json", action="store_true", help="the same data as JSON, for scripts")
+    p.add_argument("--widget", action="store_true", help="HTML fragment of the snapshot, for scripts")
+    p.add_argument("--max-age", type=float, metavar="S", help="with --json: accept a snapshot of the same view and arguments taken by any process at most S seconds ago (default: always collect)")
+    p.add_argument("--agent", help="with --once/--json: card and feed of this agent (role or folder name)")
+    p.add_argument("--lines", type=int, help="with --once --agent: feed lines (default 25)")
+    p.add_argument("--feed", type=int, help="with --json --agent: feed events (default 40); without a terminal and without --json it sets --lines")
+    p.add_argument("--width", type=int, help="width of the --once picture (default: the terminal, else 100)")
+    p.add_argument("--interval", type=float, default=1.5, help="refresh period, seconds (1–2)")
+    p.add_argument("--stale", type=int, default=STALE_S, help="a live agent with no log events for longer than this many seconds is marked \"quiet\"")
+    p.add_argument("--read-only", action="store_true", help="disable m (message) and x (stop)")
+    a = p.parse_args(argv)
+    if a.interval < 0.3:
+        raise hc.UsageError("--interval must be at least 0.3 s")
+    if a.max_age is not None and not (a.json and not a.widget and math.isfinite(a.max_age) and a.max_age > 0):
+        raise hc.UsageError("--max-age goes with --json and takes a number of seconds above 0")
+    return a
+
+
+FLIGHT = None                     # shared_snapshot.Flight this process collects for (--max-age), else None
+
+
+def answer_shared(argv: list) -> int:
+    """--max-age: prints another process's snapshot and returns 0, or returns -1: collect (and publish to FLIGHT)."""
+    global FLIGHT
+    import shared_snapshot
+    a = parse_args(argv)
+    text, FLIGHT = shared_snapshot.ask({"stage": a.stage, "all": a.all, "agent": a.agent, "feed": a.feed, "stale": a.stale},
+                                       a.max_age)
+    if text is None:
+        return -1
+    sys.stdout.write(text)
+    return 0
+
+
+# Before the imports below: they are most of what a call that only prints a shared snapshot would cost.
+if __name__ == "__main__" and any(x.split("=")[0] == "--max-age" for x in sys.argv[1:]):
+    _rc = hc.run_main(answer_shared, sys.argv[1:])
+    if _rc >= 0:
+        raise SystemExit(_rc)
+
+import agy_worker  # noqa: E402
 import engines  # noqa: E402
 import model_catalog  # noqa: E402
 import codex_rollouts  # noqa: E402
@@ -102,7 +155,6 @@ from subagents import (UUID_RE, TOOL_ID_RE as _TOOL_ID_RE, is_alive, line_ts as 
                        live_sessions, loads as _loads, parse_ts, process_table, read_json)
 
 BIN = hc.BIN
-STALE_S = 300                     # a live agent silent this long is flagged "quiet"
 RECENT_S = 24 * 3600              # finished agents older than this are hidden without --all / `a`
 IDLE_S = int(os.environ.get("AGENT_TOP_IDLE_S") or 48 * 3600)   # an open stage this quiet with no live agent is idle
 SCAN_MAX = int(os.environ.get("AGENT_TOP_SCAN_MAX") or 8 * 1024 * 1024)
@@ -2703,22 +2755,7 @@ def run_ui(cfg) -> int:
 # ---------------------------------------------------------------- main
 
 def main(argv: list) -> int:
-    p = argparse.ArgumentParser(prog="agent-top", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--stage", action="append", help="stage (repeatable; a bare name matches it in every home, `name · label` in one); default: every stage of every known home that has agents or roles")
-    p.add_argument("--all", action="store_true", help="also finished agents older than 24 h and the archive folders of old runs")
-    p.add_argument("--once", action="store_true", help="print a text picture and exit")
-    p.add_argument("--json", action="store_true", help="the same data as JSON, for scripts")
-    p.add_argument("--widget", action="store_true", help="HTML fragment of the snapshot, for scripts")
-    p.add_argument("--agent", help="with --once/--json: card and feed of this agent (role or folder name)")
-    p.add_argument("--lines", type=int, help="with --once --agent: feed lines (default 25)")
-    p.add_argument("--feed", type=int, help="with --json --agent: feed events (default 40); without a terminal and without --json it sets --lines")
-    p.add_argument("--width", type=int, help="width of the --once picture (default: the terminal, else 100)")
-    p.add_argument("--interval", type=float, default=1.5, help="refresh period, seconds (1–2)")
-    p.add_argument("--stale", type=int, default=STALE_S, help="a live agent with no log events for longer than this many seconds is marked \"quiet\"")
-    p.add_argument("--read-only", action="store_true", help="disable m (message) and x (stop)")
-    a = p.parse_args(argv)
-    if a.interval < 0.3:
-        raise hc.UsageError("--interval must be at least 0.3 s")
+    a = parse_args(argv)
     no_tty = not sys.stdout.isatty() or not sys.stdin.isatty()
     if no_tty and not (a.once or a.json or a.widget) and (a.agent or a.feed is not None or a.lines is not None):
         a.once = True   # a flag that asks for a picture or a feed (a skill suggests them) cannot open the console: print once
@@ -2730,7 +2767,10 @@ def main(argv: list) -> int:
         if a.widget:
             sys.stdout.write(render_widget(snap))
         elif a.json:
-            print(json.dumps(snapshot_json(snap, coll, a.agent, 40 if a.feed is None else a.feed), ensure_ascii=False, indent=1, default=str))
+            text = json.dumps(snapshot_json(snap, coll, a.agent, 40 if a.feed is None else a.feed), ensure_ascii=False, indent=1, default=str) + "\n"
+            if FLIGHT is not None:
+                FLIGHT.publish(text, snap["now"])
+            sys.stdout.write(text)
         else:
             width = a.width or shutil.get_terminal_size((100, 24)).columns
             sys.stdout.write(render_once(snap, coll, max(40, width), a.agent, next(x for x in (a.lines, a.feed, 25) if x is not None)))
