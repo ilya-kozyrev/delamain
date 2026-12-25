@@ -60,9 +60,9 @@ Desktop Code tab:
   session started is never announced. With the pane closed the mod looks every 15 s.
 - **Sessions share one collection.** The polls run `agent-top --json --max-age S` (12 s for the status line, 2 s for an open
   pane): a snapshot of the same question that another session took at most S seconds ago is reused, and while one process
-  collects the others wait for it, at most 30 s. What you ask for by hand (opening, a view, refresh, after a close) is
-  collected anew. Sessions whose answer would differ do not share: another resolved hub home, other hub settings in the
-  environment, a repository with its own `AGENT_HUB_ENGINE`, a Codex session.
+  collects the others wait for it (when it hangs, one of them takes over after 20 s). What you ask for by hand (opening, a view, refresh, after a close) is
+  collected anew. Sessions whose answer would differ do not share: another resolved hub home, another value of a
+  variable the snapshot reads (`ENV_KEYS`, `ENV_DIRS` in `bin/shared_snapshot.py`), a repository with its own `AGENT_HUB_ENGINE`, a Codex session.
 - **`/broadcast "text"` writes to every hub.** The same mod registers `/broadcast` (and `/delamain:broadcast`): it runs
   `bin/broadcast` with the flags you type before the text (`--urgent`, `--question`, `--this-home`, `--exclude S`; a flag
   after the text is part of the text) and answers

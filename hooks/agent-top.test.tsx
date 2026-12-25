@@ -704,13 +704,19 @@ test('a shared snapshot taken before the one shown is dropped: an agent does not
   const done = snapshot([agent({ state: 'done', alive: false, action: null, result: DONE })], { generated_at: '2026-10-04T12:00:04+00:00' })
   const toasts: string[] = []
   let json = live
-  const { clock } = await polled($, on, () => ran(json), toasts)
+  const { clock, calls } = await polled($, on, () => ran(json), toasts)
   await clock.advance(3000)
   for (const next of [done, live, done]) {
     json = next
     await clock.advance(15000)
   }
   expect(toasts).toEqual(['✓ worker · stage-a finished'])
+
+  json = live // dropped, so it does not count as a look: the next tick asks again, not the one 15 s later
+  await clock.advance(15000)
+  const n = calls.length
+  await clock.advance(3000)
+  expect(calls.length).toBe(n + 1)
 })
 
 test('notices, status text and toast cap on parsed snapshots', async () => {

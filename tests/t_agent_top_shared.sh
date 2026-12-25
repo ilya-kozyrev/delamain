@@ -2,7 +2,8 @@
 # `agent-top --json --max-age S` (bin/shared_snapshot.py): many sessions ask for the same picture, one process collects it.
 # A collection is counted by the `ps` it runs (a stand-in on PATH logs each call, and can be made slow). Ten parallel calls
 # collect once; no flag, a stale, corrupt, foreign or future-dated file, other arguments, another home or another setting
-# collect; a killed collector does not hold the others and a hung one only until the deadline.
+# collect; a killed collector does not hold the others and a hung one only until the deadline, when one of them takes over.
+# The environment variables in the key are checked against the ones a traced collection asks for.
 . "$(dirname "$0")/lib.sh"
 export PYTHONDONTWRITEBYTECODE=1
 export CLAUDE_CONFIG_DIR="$(mktemp -d)"
@@ -125,6 +126,11 @@ def settings():
         json.dump({"AGENT_HUB_ENGINE": "codex"}, fh)
     chk("a repository with its own engine setting collects; a plain directory shares", runs(*A, cwd=proj)[0] == 1 and runs(*A, cwd=tmp)[0] == 0)
     n = len(files())
+    chk("a session's own variables that no collection reads do not split the key", runs(*A, env={
+        "AGENT_HUB_ENGINE": "claude", "AGENT_HUB_SLOT": "3", "AGENT_HUB_RUN": "r1", "AGENT_HUB_DELEGATION_LEVEL": "5", "CODEX_BIN": "/x"})[0] == 0)
+    board = {"AGENT_BOARD_FILE": "board.md"}
+    chk("a relative board file is another one in another directory", [runs(*A, env=board, cwd=d)[0] for d in (tmp, home, tmp)] == [1, 1, 0])
+    n = len(files())
     chk("AGENT_TOP_CACHE=0 neither reads nor writes a shared file", runs(*A, env={"AGENT_TOP_CACHE": "0"})[0] == 1 and len(files()) == n)
 
 
@@ -173,17 +179,86 @@ def killed():
 
 
 def hung():
-    slow(2)
+    slow(9)
     stuck = start(*A)
     until(lambda: collected() == 1)
     stuck.send_signal(signal.SIGSTOP)
     slow(0)
     t = time.monotonic()
-    rc, out, _ = finish(start(*A, env={"AGENT_TOP_SHARE_WAIT_S": "1.5"}))
+    got = [finish(p) for p in [start(*A, env={"AGENT_TOP_SHARE_WAIT_S": "6"}) for _ in range(6)]]
     took = time.monotonic() - t
-    chk(f"a hung collector: a waiter collects alone after its deadline ({took:.1f} s)", rc == 0 and roles(out) == ["one"] and collected() == 2 and took >= 1.5)
+    chk(f"a hung collector: after the deadline one of six waiters collects, the others get its answer ({collected() - 1} more, {took:.1f} s)",
+        all(r[0] == 0 and roles(r[1]) == ["one"] for r in got) and collected() == 2 and took >= 6)
     stuck.kill()
     stuck.communicate()
+
+
+def flights():
+    """The rules of the file and the locks, on the module itself."""
+    import fcntl, pathlib
+    sys.path.insert(0, sys.argv[1])
+    import shared_snapshot as sh
+    os.environ["AGENT_TOP_SHARE_WAIT_S"] = "0.3"
+    folder = pathlib.Path(tmp, "shared")
+    folder.mkdir()
+    key, now = "k" * 64, time.time()
+    fl = lambda max_age=12.0: sh.Flight(folder, key, max_age)
+    fl().publish("slow", now - 12.1)
+    chk("a waiter takes a collection that ran while it waited", fl()._read(came=now - 5) == "slow" and fl()._read() is None)
+    fl().publish("asleep", now - 3600)
+    chk("an older snapshot does not replace a newer one", fl()._read(came=now - 5) == "slow")
+    fl().path.write_bytes(b"")
+    fl().publish("asleep", now - 3600)
+    chk("a snapshot published after an hour's gap is refused, also to one that waited", fl(7200)._read() == "asleep" and fl()._read(came=now - 3601) is None)
+    held, idle = folder / "held.lock", folder / "idle.lock"
+    for p in (held, idle, folder / "card.json"):
+        p.touch()
+        os.utime(p, (now - 90000,) * 2)
+    with open(held, "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        fl()._prune()
+    chk("pruning keeps a held lock and goes on past it", held.exists() and not idle.exists() and not (folder / "card.json").exists())
+    f = fl()
+    f.lock_paths[0].touch()
+    os.utime(f.lock_paths[0], (now - 90000,) * 2)
+    chk("taking a lock refreshes its time", f.ask() is None and f.lock is not None and time.time() - f.lock_paths[0].stat().st_mtime < 60)
+
+
+def environment():
+    """Every variable a collection asks for is in the key or in ENV_ELSEWHERE: a new read must be put in one of them."""
+    trace = r"""
+import contextlib, importlib.machinery, importlib.util, io, json, os, sys
+bin_ = os.path.realpath(sys.argv[1])
+asked = set()
+class Rec(type(os.environ)):
+    def __getitem__(self, k):   # an unset one: a bulk copy of the environment reads only set ones
+        try:
+            return super().__getitem__(k)
+        except KeyError:
+            f = sys._getframe(1)
+            while f and (os.path.basename(f.f_code.co_filename) in ("os.py", "_collections_abc.py") or "frozen" in f.f_code.co_filename):
+                f = f.f_back
+            if f and os.path.realpath(f.f_code.co_filename).startswith(bin_ + os.sep):
+                asked.add(k)
+            raise
+os.environ.__class__ = Rec
+sys.path.insert(0, bin_)
+ld = importlib.machinery.SourceFileLoader("agent_top", os.path.join(bin_, "agent-top"))
+top = importlib.util.module_from_spec(importlib.util.spec_from_loader("agent_top", ld)); ld.exec_module(top)
+with contextlib.redirect_stdout(io.StringIO()):
+    top.main(["--json", "--agent", "one"])
+import limit_pace, shared_snapshot as sh
+limit_pace.stage_lock("stage-a")
+print(json.dumps([sorted(asked), sorted({*sh.ENV_KEYS, *sh.ENV_DIRS, *sh.ENV_ELSEWHERE})]))
+"""
+    user = os.path.join(tmp, "user")
+    mkhome(os.path.join(user, "agent-hub"), "one")
+    p = subprocess.run([sys.executable, "-c", trace, sys.argv[1]], capture_output=True, text=True, env={"HOME": user, "PATH": ENV["PATH"]})
+    if p.returncode:
+        print(p.stderr[-1500:])
+    asked, known = json.loads(p.stdout or "[[], []]")
+    chk(f"the trace sees the reads ({len(asked)})", {"AGENT_TOP_IDLE_S", "AGENT_HUB_LIMIT_PACE", "AGENT_BOARD_FILE", "CODEX_HOME"} <= set(asked))
+    chk(f"each is in the key or accounted for {sorted(set(asked) - set(known))}", asked and not set(asked) - set(known))
 
 
 def limits():
@@ -202,7 +277,7 @@ globals()[group]()
 sys.exit(1 if fails else 0)
 PY
 # the groups share nothing (each has its own homes and `ps` log), so they run side by side
-GROUPS_="parallel separate settings corrupt foreign killed hung limits"
+GROUPS_="parallel separate settings corrupt foreign killed hung flights environment limits"
 for g in $GROUPS_; do
   mkdir "$S/$g"
   python3 "$S/probe.py" "$B" "$S/$g" "$g" > "$S/$g.out" 2>&1 &

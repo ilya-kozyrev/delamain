@@ -193,8 +193,8 @@ function giveUp($: Api, message: string): void {
 const paneSnap = (): Snapshot | null => ((isAll || stages.length > 0) && allSnap ? allSnap : snap)
 
 function applyWatch($: Api, s: Snapshot): void {
+  if (isOlder(s, snap)) return // lastWatchAt stays: the next tick asks again
   lastWatchAt = takenAt(s, s.fetchedAt)
-  if (isOlder(s, snap)) return
   snap = s
   showCounts($)
   if (memory !== null) for (const t of capToasts(notices(memory, s))) $.ui.toast(t)
