@@ -226,10 +226,13 @@ def flights():
 
 def slower():
     """A collection slower than max-age + the wait (a loaded machine): the waiters take its answer when it comes."""
-    slow(8)
-    got = [finish(p) for p in [start("--max-age", "1", env={"AGENT_TOP_SHARE_WAIT_S": "7"}) for _ in range(6)]]
+    slow(11)
+    env = {"AGENT_TOP_SHARE_WAIT_S": "8"}
+    first = start("--max-age", "1", env=env)
+    until(lambda: collected() == 1)        # it is collecting: the waiters' deadlines are measured from here on
+    got = [finish(p) for p in [first] + [start("--max-age", "1", env=env) for _ in range(5)]]
     same = max(sum(r[1] == o[1] for r in got) for o in got)
-    chk(f"a collection slower than max-age + wait: at most one of six waiters collects beside it, the others get its answer ({collected()} collections, {same} alike)",
+    chk(f"a collection slower than max-age + wait: at most one of five waiters collects beside it, the others get its answer ({collected()} collections, {same} alike)",
         all(r[0] == 0 and roles(r[1]) == ["one"] for r in got) and collected() <= 2 and same >= 5)
 
 
@@ -238,28 +241,43 @@ def ages():
     import pathlib, re
     sys.path.insert(0, sys.argv[1])
     import shared_snapshot as sh
-    os.environ["AGENT_TOP_SHARE_WAIT_S"] = "0.3"
+    os.environ.pop("AGENT_TOP_SHARE_WAIT_S", None)
     folder = pathlib.Path(tmp, "shared")
     folder.mkdir()
-    fl = lambda: sh.Flight(folder, "k" * 64, 12.0)
+    fl = lambda max_age=12.0: sh.Flight(folder, "k" * 64, max_age)
 
-    def taken(ran, ago):
-        """Whether a waiter takes a snapshot begun `ago` s ago by a collection that ran for `ran` s."""
+    def published(ran=None, ago=0.0):
+        """A snapshot begun `ago` s ago by a collection that ran for `ran` s (None: nobody measured it)."""
         f = fl()
         f.path.write_bytes(b"")
-        f.began = time.monotonic() - ran
+        if ran is not None:
+            f.began = time.monotonic() - ran
         f.publish("x", time.time() - ago)
-        return fl()._read(came=time.time() - 5) == "x"
+        head, body = read(f.path).split(b"\n", 1)
+        return f.path, json.loads(head), body
 
-    chk("a waiter takes a 35 s collection, up to max-age older than it ran", taken(35, 35) and taken(35, 45) and not taken(35, 50))
-    chk("a sleep during the collection does not count as its run", taken(35, 35) and not taken(35, 3600))
-    chk("however long it ran, the age is bounded", taken(55, 65) and not taken(300, 300))
+    def taken(ran, ago, max_age=12.0):
+        published(ran, ago)
+        return fl(max_age)._read(came=time.time() - 5) == "x"
+
+    chk("a waiter takes a 35 s collection, up to max-age older than it ran",
+        taken(35, 40) and taken(35, 32, max_age=2))
+    chk("a 20 s sleep during a 35 s collection is not its run: refused", taken(35, 40) and not taken(35, 55))
+    chk("a 1 s collection dated 25 s ago is refused", taken(1, 8) and not taken(1, 25))
+    chk("however long it ran, the age is bounded", taken(200, 90) and not taken(200, 115))
+    chk("a file without a duration keeps the fixed tolerance", taken(None, 25) and not taken(None, 40))
+    chk("a collection nobody measured writes no duration", "took" not in published()[1])
+    spoiled = []
+    for bad in (float("inf"), float("nan"), -1, "x", None):
+        path, head, body = published(1)
+        path.write_bytes(json.dumps({**head, "took": bad}).encode() + b"\n" + body)
+        spoiled.append(fl()._read())
+    chk(f"a duration that is not one makes the file one to ignore {spoiled}", spoiled == [None] * 5)
     with open(os.path.join(sys.argv[1], "..", "hooks", "agent-top.tsx")) as fh:
         limit = int(re.search(r"CALL_TIMEOUT_MS = (\d+)", fh.read())[1]) / 1000
-    del os.environ["AGENT_TOP_SHARE_WAIT_S"]
     first, late = fl().waits
-    chk(f"default waits ({first:g} + {late:g} s): within the mod's {limit:g} s, and a 35 s collection is not doubled",
-        35 + 5 <= first <= limit - 10 and first + late <= limit)
+    chk(f"default waits ({first:g} + {late:g} s) leave 25 s of the mod's {limit:g} s for a collection, and a 35 s one is not doubled",
+        35 + 5 <= first and first + late <= limit - 25 and sh.LONG_S == limit)
 
 
 def environment():

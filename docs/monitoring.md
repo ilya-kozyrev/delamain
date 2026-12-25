@@ -73,7 +73,7 @@ Desktop Code tab:
   writes one file per home it reads, its read cache `<hub home>/.state/agent-top/cache.sqlite` (or under `$AGENT_HUB_STATE_DIR`): the
   log offsets of the last run, so the next one reads only what the logs gained; and, for `--max-age`, the shared snapshots
   in `shared/` beside it (mode 0600, deleted after a day unused). `AGENT_TOP_CACHE=0` turns both off.
-- **When data is slow.** Each answer is drawn when it comes. A card whose call failed or took over 60 s says
+- **When data is slow.** Each answer is drawn when it comes. A card whose call failed or took over 90 s says
   `feed unavailable: <reason> · retrying` in its feed area, and the next refresh asks again.
 - **Where mods do not draw there is no `/agent-top`:** Codex, VS Code chat, `claude -p`, Remote Control and
   `claude --bg` views, Claude Code older than 2.1.287. Use the console in a shell: `agent-top` (live), `agent-top --once`

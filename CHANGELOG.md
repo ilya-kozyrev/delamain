@@ -6,7 +6,8 @@
   `--max-age` plus 20 s, every caller that had waited for it threw the answer away and collected by itself: six callers
   made six collections, the slowest longer than the mod's 60 s timeout. A waiter now takes the answer of the collection
   it waited for, however long that ran (the age is still bounded, and an answer begun before the machine slept is still
-  refused). Waiters also give a slow collector 45 s instead of 20 before one of them starts a second collection.
+  refused). Waiters also give a slow collector 45 s instead of 20 before one of them starts a second collection, and the
+  mod's call timeout is 90 s instead of 60, so that a call that waited still has time to collect.
 
 ## 1.0.35 — 2026-12-25
 

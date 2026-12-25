@@ -12,11 +12,11 @@ process holds the lock, the call waits for its answer instead of collecting besi
   session's other variables would only keep it from sharing; tests/t_agent_top_shared.sh traces the reads and fails on one
   that is not listed), and the repository's AGENT_HUB_ENGINE.
 - File: a header line (key, taken_at: when the collection began, published_at, took: how long it ran, the body's length
-  and hash), then the text as printed. A file that does not match its header, is dated in the future or is not this user's
-  is ignored.
+  and hash), then the text as printed. A file that does not match its header, is dated in the future, has a `took` that is
+  no duration or is not this user's is ignored.
 - Age counts from taken_at. A caller that waited takes the answer of the collection that was running when it came, though it
-  is older than S by as long as that collection ran (GRACE_S at least, LONG_S at most): collecting beside it would have
-  taken as long. The age is wall time and `took` the monotonic clock, which stands still while the machine sleeps, so an
+  is older than S by as long as that collection ran (LONG_S at most; GRACE_S when the file does not say how long):
+  collecting beside it would have taken as long. The age is wall time and `took` the monotonic clock, which stands still while the machine sleeps, so an
   answer begun before a sleep is refused. An older answer never replaces a newer one.
 - The lock is flock(): it goes with its process, however that ends. When a holder hangs, the waiters turn to a second lock
   after WAIT_S: one of them collects, the others wait for that one, LATE_WAIT_S at most, then collect with no lock. A
@@ -29,6 +29,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import math
 import os
 import stat
 import tempfile
@@ -38,10 +39,10 @@ from pathlib import Path
 import hubcore as hc
 
 FORMAT = 1
-WAIT_S = 45.0                     # on the collector's lock; with LATE_WAIT_S within the mod's 60 s call timeout
+WAIT_S = 45.0                     # on the collector's lock; with LATE_WAIT_S it leaves 30 s of the mod's 90 s call timeout
 LATE_WAIT_S = 15.0                # on the second lock, once the collector looks hung
-GRACE_S = 20.0                    # how much older than max-age a waiter's answer may be, however short the collection
-LONG_S = 60.0                     # ...and however long: a longer one outlives the caller's timeout
+GRACE_S = 20.0                    # how much older than max-age a waiter's answer may be when the file has no `took`
+LONG_S = 90.0                     # ...and at most when it has one: a longer collection outlives the mod's call timeout
 POLL_S = 0.1
 PRUNE_S = 86400                   # files of questions nobody asked for a day (an agent's card) are deleted
 ENV_KEYS = ("AGENT_HUB_TZ", "TZ", "AGENT_HUB_LIMIT_PACE", "AGENT_HUB_STAGE_ENGINES", "AGENT_HUB_FORGE_TIMEOUT_S",
@@ -87,6 +88,10 @@ class Flight:
             head["taken_at"], head["published_at"] = float(head["taken_at"]), float(head["published_at"])
             if head["format"] != FORMAT or head["key"] != self.key or not head["taken_at"] <= head["published_at"] <= time.time():
                 raise ValueError("another question, or a date in the future")
+            if "took" in head:
+                head["took"] = float(head["took"])
+                if not (math.isfinite(head["took"]) and head["took"] >= 0):
+                    raise ValueError("not a duration")
             return fh, head
         except BaseException:
             fh.close()
@@ -99,7 +104,7 @@ class Flight:
             with fh:
                 older = 0.0
                 if came is not None and head["published_at"] >= came:
-                    older = max(min(self.waits[0], GRACE_S), min(float(head.get("took", 0)), LONG_S))
+                    older = min(head["took"], LONG_S) if "took" in head else min(self.waits[0], GRACE_S)
                 if time.time() - head["taken_at"] > self.max_age + older:
                     return None
                 body = fh.read()
@@ -164,8 +169,9 @@ class Flight:
         try:
             body = text.encode("utf-8")
             head = {"format": FORMAT, "key": self.key, "taken_at": taken_at, "published_at": time.time(),
-                    "took": 0.0 if self.began is None else time.monotonic() - self.began,
                     "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+            if self.began is not None:
+                head["took"] = time.monotonic() - self.began
             fd, tmp = tempfile.mkstemp(prefix=f".{self.path.name}.", suffix=".tmp", dir=str(self.path.parent))   # 0600
             with os.fdopen(fd, "wb") as fh:
                 fh.write(json.dumps(head).encode() + b"\n" + body)

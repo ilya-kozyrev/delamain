@@ -1360,11 +1360,11 @@ test('/agent-top answers without waiting for a slow first snapshot; the pane say
 
 test('a card call the engine kills on its timeout says so in one short line', async ($, on) => {
   mock.clock(on)
-  stubCardCalls(on, () => ({ deny: 'delamain: $.process.run(/very/long/path/bin/agent-top) aborted: still running after 60000 ms' }))
+  stubCardCalls(on, () => ({ deny: 'delamain: $.process.run(/very/long/path/bin/agent-top) aborted: still running after 90000 ms' }))
   await run($, '', 'agent-top')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'open:stage-a/worker' })
-  expect((await ui.find({ key: 'feed-note' }))?.text).toBe('feed unavailable: agent-top gave no answer in 60 s · retrying')
+  expect((await ui.find({ key: 'feed-note' }))?.text).toBe('feed unavailable: agent-top gave no answer in 90 s · retrying')
   await ui.unmount()
 })
 
@@ -1530,9 +1530,9 @@ test('a refused close (exit 2) shows the first stderr line in red and keeps the 
   answer = () => ({ deny: 'spawn ENOENT: no such file or directory' })
   await closeOnce()
   expect((await ui.find({ key: 'close-note' }))?.text).toMatch(/^✗ retro: hub is missing/)
-  answer = () => ({ deny: 'delamain: $.process.run(/p/bin/hub) aborted: still running after 60000 ms' })
+  answer = () => ({ deny: 'delamain: $.process.run(/p/bin/hub) aborted: still running after 90000 ms' })
   await closeOnce()
-  expect((await ui.find({ key: 'close-note' }))?.text).toMatch(/^✗ retro: hub gave no answer in 60 s; look at the stage/)
+  expect((await ui.find({ key: 'close-note' }))?.text).toMatch(/^✗ retro: hub gave no answer in 90 s; look at the stage/)
 
   expect(hubCalls(calls)).toEqual(Array.from({ length: 6 }, () => CLOSE_ARGV('retro')))
   expect(calls.some(c => c.includes('--force'))).toBe(false)
