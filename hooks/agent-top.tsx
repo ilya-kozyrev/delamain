@@ -58,8 +58,8 @@ const PANE = 'agent-top'
 const INLINE_ROWS = 24 // body rows asked for above the prompt (a request: the person's own size wins)
 const DOCK_COLUMNS = 76 // body columns asked for beside a fullscreen transcript
 // A first call after an update reads every log once (later ones resume from the CLI's cache): give it time, and keep
-// the polls apart, never in parallel
-const CALL_TIMEOUT_MS = 60000
+// the polls apart, never in parallel. 90 s: a poll may wait 45 + 15 s for another session's collection (bin/shared_snapshot.py)
+const CALL_TIMEOUT_MS = 90000
 const OPEN_WAIT_MS = 4000 // how long /agent-top waits for data before it answers; the pane fills when the data comes
 const SKILL_HINT = 'agent-top: the mod needs bin/agent-top of the Delamain plugin'
 const ARM_MS = 10000 // a first press of `close` waits this long for the second one

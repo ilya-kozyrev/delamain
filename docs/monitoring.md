@@ -60,7 +60,7 @@ Desktop Code tab:
   session started is never announced. With the pane closed the mod looks every 15 s.
 - **Sessions share one collection.** The polls run `agent-top --json --max-age S` (12 s for the status line, 2 s for an open
   pane): a snapshot of the same question that another session took at most S seconds ago is reused, and while one process
-  collects the others wait for it (when it hangs, one of them takes over after 20 s). What you ask for by hand (opening, a view, refresh, after a close) is
+  collects the others wait for it, and take its answer also when a loaded machine made it slow (when it hangs, or runs longer than 45 s, one of them starts a collection beside it). What you ask for by hand (opening, a view, refresh, after a close) is
   collected anew. Sessions whose answer would differ do not share: another resolved hub home, another value of a
   variable the snapshot reads (`ENV_KEYS`, `ENV_DIRS` in `bin/shared_snapshot.py`), a repository with its own `AGENT_HUB_ENGINE`, a Codex session.
 - **`/broadcast "text"` writes to every hub.** The same mod registers `/broadcast` (and `/delamain:broadcast`): it runs
@@ -73,7 +73,7 @@ Desktop Code tab:
   writes one file per home it reads, its read cache `<hub home>/.state/agent-top/cache.sqlite` (or under `$AGENT_HUB_STATE_DIR`): the
   log offsets of the last run, so the next one reads only what the logs gained; and, for `--max-age`, the shared snapshots
   in `shared/` beside it (mode 0600, deleted after a day unused). `AGENT_TOP_CACHE=0` turns both off.
-- **When data is slow.** Each answer is drawn when it comes. A card whose call failed or took over 60 s says
+- **When data is slow.** Each answer is drawn when it comes. A card whose call failed or took over 90 s says
   `feed unavailable: <reason> · retrying` in its feed area, and the next refresh asks again.
 - **Where mods do not draw there is no `/agent-top`:** Codex, VS Code chat, `claude -p`, Remote Control and
   `claude --bg` views, Claude Code older than 2.1.287. Use the console in a shell: `agent-top` (live), `agent-top --once`
