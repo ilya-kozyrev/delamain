@@ -62,6 +62,12 @@ def once(name):
                           capture_output=True, text=True, check=True).stdout
 
 
+def drawn(text, line):
+    """`line` in `text`, its {20} as 20m or 21m: a journal line has no seconds, so its age grows by up to a minute, and the
+    minute may turn between the fixture and the picture."""
+    return any(line.replace('{20}', m) in text for m in ('20m', '21m'))
+
+
 def stamp(ago_s):
     return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=ago_s)).strftime('%Y-%m-%dT%H:%M:%S.000Z')
 
@@ -99,7 +105,7 @@ chk('a worker\'s own line is its write, not an address', r['w1']['last_written_a
     and 1700 <= r['w1']['last_written_age_s'] <= 1900 and r['w1']['last_written_via'] == 'journal' and r['w1']['last_addressed_age_s'] is None)
 
 text = once('only-addressed')
-chk('--once: a hub with only addressed lines reads "wrote —, addressed 20m ago"', '* hub [hub-9] cli wrote —, addressed 20m ago' in text, text)
+chk('--once: a hub with only addressed lines reads "wrote —, addressed 20m ago"', drawn(text, '* hub [hub-9] cli wrote —, addressed {20} ago'), text)
 
 # 2. the hub's own line is its write; a line it wrote to itself is not an address; the broadcasts are
 stage('own-line', roles, [
@@ -124,7 +130,7 @@ chk('transcript only: written 5 h ago via the transcript',
 chk('transcript only: the journal age stays the journal\'s (none)', r['journal_age_s'] is None)
 chk('transcript only: the address is still 20 minutes ago', 1100 <= r['last_addressed_age_s'] <= 1300)
 text = once('transcript')
-chk('--once: "wrote 5h00 ago (transcript), addressed 20m ago"', '* hub [hub-9] cli wrote 5h00 ago (transcript), addressed 20m ago' in text, text)
+chk('--once: "wrote 5h00 ago (transcript), addressed 20m ago"', drawn(text, '* hub [hub-9] cli wrote 5h00 ago (transcript), addressed {20} ago'), text)
 # the fresher one wins: a transcript written a minute ago beats a journal line from 10, a journal line beats an old transcript
 stage('fresh-journal', roles, [(10, 'hub-9', 'a line of its own')])
 chk('journal line (10 min) beats the 5 h transcript', snapshot('fresh-journal')['hub']['last_written_via'] == 'journal')
