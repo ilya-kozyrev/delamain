@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.34 — 2026-12-25
 
 - **A quiet headless hub is woken by another hub's question.** 1.0.33 let a QUESTION or URGENT line through a
   `watchdog quiet` pause, but `agent send` still refused the resume ("stage is closed or quiet") and the owner got
