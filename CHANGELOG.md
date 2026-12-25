@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.35 — 2026-12-25
 
 - **Many open sessions, one agent-top collection.** Every session with the mod ran its own `agent-top --json` every 15 s; with
   eleven hubs open that kept about two cores busy with one answer. The mod's polls now pass the new `--max-age S`: a snapshot
