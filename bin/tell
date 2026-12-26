@@ -10,7 +10,8 @@ session list: a replaced hub can still run under the same display name. Then:
      with --question), signed with your stage-qualified tag (`[dolya-hub-3]`, as `jlog` does in a foreign journal), so
      the holder's `jwait --tag hub` hears it. A plain line does not wake that hub: its jwait holds it and prints it
      with the next batch that does wake it, or at its deadline (at most ~30 minutes later). --question (QUESTION)
-     and --urgent (URGENT) wake it at once; so do the status words and FAILED, TIMEOUT or CONFLICT in the text;
+     and --urgent (URGENT) wake it at once; so do the status words and FAILED, TIMEOUT or CONFLICT in the text,
+     and GO as its first word (`tell dolya "GO stage dolya: free until 08:00"` hands over a resource);
   2. the direct address is printed for the rare case a direct message is needed (the other hub must act before its
      next wake-up): the full session id, kind and title; for a Claude session the name a cross-session message
      goes to (from `claude agents --json` by session id; skipped silently when the CLI does not answer). Codex uses

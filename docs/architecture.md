@@ -148,7 +148,7 @@ slot is kept in `<git common dir>/delamain-worktrees.json` and in `meta.json`. S
 
 **Journal line** — `- HH:MM [tag] text`, one per event, in `<stage>/coordinator/work/journal-YYYY-MM-DD.md`.
 Status words the hub waits for: `MERGED`, `STOP`, `DONE`, `BLOCKED`, `QUESTION`, and the three `agent` itself writes when a run ends: `EXIT` (abnormally), `ENDED` and `REVIEWED` (normally, without a status word of the agent's own); a script waiting for input
-prints `AWAITING ANSWER`. `@tag` addresses a line to a role. A tag `T/sub` is a sub-tag of `T`: the caller's own tag
+prints `AWAITING ANSWER`. Another hub's line also wakes when its text starts with `GO` (a resource is handed over). `@tag` addresses a line to a role. A tag `T/sub` is a sub-tag of `T`: the caller's own tag
 and its sub-tags never wake its own `jwait`.
 
 **Lesson entry** (`<stage>/lessons.md`, written by hand by the hub when `AGENT_HUB_HANDOFF_LESSONS` is on; kept across

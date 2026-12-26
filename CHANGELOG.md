@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A resource handed over wakes the other hub.** `@hub GO stage dolya` from another stage's hub was held like plain talk
+  and read seven minutes into a fifteen-minute window. A line whose text starts with `GO` now wakes like DONE and
+  QUESTION, in `jwait` and in the watchdog; a GO inside the text, `NO-GO`, `go ahead` or `ГО` is still held.
+
 ## 1.0.35 — 2026-12-25
 
 - **Many open sessions, one agent-top collection.** Every session with the mod ran its own `agent-top --json` every 15 s; with
