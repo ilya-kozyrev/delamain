@@ -63,7 +63,7 @@ When the stage's work is finished and the owner has no more tasks for it, run `r
 
 Waiting is **one** `jwait`, using the shell harness rather than a polling loop.
 - **Claude Code:** run the digest's `jwait … --stream` in one `Monitor` with `timeout_ms: 1800000`. Handle its
-  events directly, without reading a file or re-arming. When it ends, arm exactly its `NEXT WAIT: …`.
+  events directly, without reading a file or re-arming. When it ends, arm exactly its `NEXT WAIT: …`; `REPLACED …`: arm nothing.
   Use Monitor while an agent or `await` runs. When idle, use one long Bash `run_in_background` wait (hours).
   A `claude --bg` hub goes *dormant* without a waiter. The watchdog resumes it on a line.
 - **Codex:** `references/codex-hub.md` (*Waiting on a Codex hub*).

@@ -133,8 +133,9 @@ target state is already there is skipped as "already done", so a re-run finishes
   recorded in any stage's register (the first few, then "K more"; one line when there are none), the ask register (first line "awaiting execution: N (ids)" —
   owner answers without `ask done`; then open questions, recent owner answers and agent decisions — check
   every "owner said" of the handoff against it), locks, live roles with the age of their last journal
-  line, and the command for the first `jwait` with --since = the handoff's mtime, so lines written
-  during the handover are delivered.
+  line, and the command for the first `jwait` with --since = the handoff's mtime (without a handoff file: the moment
+  the takeover started), or up to an hour earlier at the oldest line no wait of the previous hubs delivered, so lines
+  written during the handover or held back before it are delivered. It also listens to the previous number (`--tag hub-<n-1>`).
   --dry-run prints the plan and the digest and writes nothing.
 handoff writes a pre-filled HANDOFF-hub-<stage>-YYYY-MM-DD-HHMM.md with the facts filled in and TODO where the
 hub must write; it releases nothing. Environment facts (versions, deploys, open PRs) come from an optional
@@ -1176,7 +1177,8 @@ def jwait_command(stage: str, tag: str, since=None) -> str:
     lines, no re-arm); a Codex hub runs it to its first batch."""
     since_opt = f"--since {since:%Y-%m-%dT%H:%M} " if since else ""
     wait = "--stream" if hc.host_engine() != "codex" else f"--for {hc.jwait_for()}"
-    return (f"jwait --journal --stage {stage} --tag {tag} --tag hub --hub-events "
+    tags = " ".join(f"--tag {t}" for t in hc.hub_wait_tags(tag))
+    return (f"jwait --journal --stage {stage} {tags} --hub-events "
             f"{since_opt}{wait} --note \"scheduled round\"")
 
 
@@ -1279,11 +1281,27 @@ def model_warnings(stage: str, cwd=None, session=None):
     yield from catalog.pin_warnings(models, cwd)
 
 
+def first_since(stage: str, tag: str, handoff, prev, session: str, at):
+    """--since of a new hub's first wait: the handoff's time (`at`, the takeover's start, when a hub before it left no
+    handoff; None when there was none), or the oldest line that the hub before it (`prev`, its roles
+    record; the last retired one when `prev` is the new hub itself, on a re-run) held back and never got
+    (jwait.undelivered_since). Never fails the takeover."""
+    since = dt.datetime.fromtimestamp(handoff.stat().st_mtime, hc.TZ) if handoff else None
+    try:
+        if not prev or hc.session_matches(prev, session):
+            prev = next((r for r in reversed(hc.roles_load(stage)["retired"])
+                         if r.get("role") == "hub" and not hc.session_matches(r, session)), None)
+        since = since or (at if prev else None)
+        return load_script("jwait").undelivered_since(stage, prev, tag, since) if prev else since
+    except Exception:  # noqa: BLE001
+        return since
+
+
 def digest(stage: str, n: int, name: str, handoff: Path, steps: list, notes: list = (), warns: list = (),
-           goal: str = "", cwd=None, session=None) -> str:
+           goal: str = "", cwd=None, session=None, prev=None, at=None) -> str:
     tag = f"hub-{n}"
     # the first jwait replays everything since the predecessor wrote the handoff
-    since = dt.datetime.fromtimestamp(handoff.stat().st_mtime, hc.TZ) if handoff else None
+    since = first_since(stage, tag, handoff, prev, session, at)
     text = handoff.read_text(encoding="utf-8") if handoff else ""
     parts = [
         (f"DIGEST \"{name}\": " + "; ".join(steps), 300, ""),
@@ -1297,7 +1315,7 @@ def digest(stage: str, n: int, name: str, handoff: Path, steps: list, notes: lis
         (lessons_digest_line(stage), 560 + len(str(lessons_path(stage)).encode("utf-8")), ""),  # 560 bytes of text, then the path
         (watchdog_digest(stage), 400, "watchdog status"),
         (pace_digest(stage), 480, "agent-top --once"),
-        (f"First jwait ({wait_procedure()}; --since = handoff time):\n"
+        (f"First jwait ({wait_procedure()}; --since = handoff time or an older line the last hub never got):\n"
          + jwait_command(stage, tag, since), 600, ""),
         (f"§ 0 of the handoff {handoff.name if handoff else '—'}:\n" + (section(text, 0) or "(no § 0)"), 1100,
          str(handoff) if handoff else ""),
@@ -1980,7 +1998,7 @@ def _cmd_takeover(a) -> int:
         if a.project is not None or a.no_project:
             hc.record_stage_project(stage, a.project)  # the next hub may start outside git
     print()
-    print(digest(stage, n, name, handoff, plan.done, notes, warns, goal, getattr(a, "project", None), cli))
+    print(digest(stage, n, name, handoff, plan.done, notes, warns, goal, getattr(a, "project", None), cli, prev_rec, t))
     return 0
 
 

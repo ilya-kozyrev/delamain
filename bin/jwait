@@ -7,7 +7,7 @@ each batch is a Monitor event whose text carries the lines, so a wake costs one 
 
   jwait --journal [--stage stage-a] [--file PATH ...] [--hub-events] [--match REGEX ...] [--tag T ...]
         [--exclude-tag T ...] [--settle 20] [--until HH:MM[:SS] | --for 6h] [--note "…"] [--since HH:MM|ISO]
-        [--stream]
+        [--stream] [--after-takeover]
   jwait --until 20:23 --note "check the nightly import"   # pure alarm, no source
   jwait --until 20:23:30 --note "…"                        # to the second; so does --until 2026-10-04T20:23:30
 
@@ -42,7 +42,8 @@ Deadline: --until HH:MM, HH:MM:SS or ISO, with or without seconds (hub time zone
 tomorrow) or --for 6h; default --for 50m ($AGENT_HUB_JWAIT_FOR; the prompt cache lives one hour, so a hub that
 sleeps longer pays for re-writing its whole context at every wake, and Claude Code 2.1.299+ compacts a 200K+ conversation idle for
 ~54 minutes; wait again after the alarm). On the
-deadline prints "ALARM <note>" and exits 3.
+deadline prints "ALARM <note>" and exits 3; when held lines are printed there with it, lines were delivered and the exit code is 0
+(a host shows exit 3 as a failure, and its reader skips the output). The ALARM line, not the code, says it was the deadline.
 With --journal it marks itself in <root>/.jwait-state/<stage>/<caller>.armed.json while it waits (the watchdog reads it: a hub with a live
 waiter is not woken); without it (an alarm, a --file wait) in <caller>.alarm.json, which only the stall rule reads.
 With --journal it also looks, every 10 s, for a headless agent of the stage whose process is gone without a result
@@ -61,7 +62,13 @@ Short idle waits (a trial, off by default): for a stage named in $AGENT_HUB_SHOR
 a context above 100k tokens, is told to wait in 50-minute segments instead (before the dormant and the long form), so
 that the one-hour prompt cache never lapses. The segments last 8 h in total, counted from the first one: --idle-until
 carries that end from one NEXT WAIT to the next, and delivered lines start a new count. After it the usual forms return.
-Exit: 0 lines delivered, 3 deadline, 1 failure, 2 usage.
+REPLACED: when the hub role of the stage (roles.json) belongs to another session than the hub that started this wait, prints
+one line `REPLACED by hub-N: end the turn, arm nothing` within seconds and exits 0. Nothing undelivered is printed or marked
+as seen: it is the successor's (`hub takeover` puts the --since of its first wait early enough). Only the hub's own waits end
+so, in every form; a wait that `await` runs, an executor, another role, a shell without a session and another stage's hub wait on, and so does
+everyone while the registry is absent or unreadable or names no session. --after-takeover waits on all the same: the wait for the
+successor's start line, as `hub succeed` prints it. It keeps its seen-state apart from the caller's and prints no NEXT WAIT.
+Exit: 0 lines delivered (also at the deadline) or REPLACED, 3 deadline with no line, 1 failure, 2 usage.
 """
 from __future__ import annotations
 
@@ -95,6 +102,7 @@ SHORT_IDLE_FOR_S = 50 * 60  # a segment of the short idle waits: the next call c
 SHORT_IDLE_MIN_CTX = 100_000  # tokens: re-writing a smaller context costs less than keeping its cache warm
 BASH_CAP_DEFAULT_MS = 2 * 3600 * 1000  # Claude Code's cap on a Bash call's timeout unless BASH_MAX_TIMEOUT_MS
 HELD_MAX_S = 30 * 60  # a held line waits at most this long for a waking batch
+LOST_BACK = dt.timedelta(seconds=2 * HELD_MAX_S)  # how far before a handoff undelivered_since looks
 # Words that make a held line (another stage's hub, the pacer) wake after all, besides the status words.
 HELD_WAKE_RE = re.compile(r"\b(FAILED|TIMEOUT|CONFLICT|URGENT)\b")
 HELD_TAGS = ("pace",)  # limit_pace's tag: an `@hub LIMIT …` crossing is context for the next launch, not a decision now
@@ -213,6 +221,52 @@ class DeadAgentWatch:
             pass
 
 
+class Replaced:
+    """Whether another session took over the hub role of the hub that started this wait. Leaves only on an explicit record:
+    the caller is, or was (a retired record), this stage's hub under its own tag, and the live hub record names a
+    session that is not the caller in any form. Whatever cannot be read or does not say so means: wait on."""
+
+    def __init__(self, stage: str, tag):
+        self.stage, self.tag, self.sig = stage, tag, None
+        self.sid, self.host = hc.session_id(), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "").strip()
+        self.ids: set = set()  # the ids of the caller's own hub record: a Desktop restart changes the CLI id under them
+
+    def by(self):
+        """The successor's tag, else None. One stat while the registry does not change."""
+        if not self.sid:
+            return None
+        try:
+            st = os.stat(hc.roles_path(self.stage))
+            sig = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            if sig == self.sig:
+                return None
+            self.sig = sig
+            data = hc.roles_load(self.stage)
+            return self.successor(data["roles"].get("hub"), data["retired"])
+        except (OSError, hc.Failure, AttributeError, KeyError, TypeError, ValueError):
+            return None  # absent, half-written or of another shape: read again when it changes
+
+    @staticmethod
+    def ids_of(rec: dict) -> set:
+        return {x for x in (rec.get("session"), rec.get("cli_session_id")) if isinstance(x, str) and x}
+
+    def own(self, rec: dict) -> bool:
+        """The record is the caller's as the hub: its session, and no other tag of the caller's ($HUB_TAG, another role)."""
+        return hc.session_matches(rec, self.sid, self.host) and self.tag in (None, rec.get("tag"))
+
+    def successor(self, hub, retired):
+        if not isinstance(hub, dict) or not self.ids_of(hub):
+            return None
+        if self.own(hub) or self.ids & self.ids_of(hub):
+            self.ids |= self.ids_of(hub)
+            return None
+        if hc.session_matches(hub, self.sid, self.host) or (self.host and hub.get("session") == self.host):
+            return None
+        if not self.ids and not any(isinstance(r, dict) and r.get("role") == "hub" and self.own(r) for r in retired):
+            return None
+        return hc.one_line(str(hub.get("tag") or "another hub"))
+
+
 def safe_name(name: str) -> str:
     return re.sub(r"[^\w.-]+", "_", name, flags=re.UNICODE).strip("_") or "anon"
 
@@ -245,7 +299,7 @@ def save_state(caller: str, updates: dict) -> None:
 
 
 class Filter:
-    def __init__(self, args, own_tag, stage=None):
+    def __init__(self, args, own_tag, stage=None, bad=None):
         self.stage = stage
         try:
             patterns = list(args.match)
@@ -258,7 +312,7 @@ class Filter:
         self.exclude = [t.strip() for t in args.exclude_tag]
         if own_tag and not args.include_own:
             self.exclude.append(own_tag)
-            own = hc.own_stage(own_tag)  # the signature in another stage's journal is `<own stage>-<tag>` (jlog)
+            own = hc.own_stage(own_tag, bad)  # the signature in another stage's journal is `<own stage>-<tag>` (jlog)
             if own:
                 self.exclude.append(f"{own}-{own_tag}")
 
@@ -305,11 +359,47 @@ class Filter:
             return False
 
 
+def undelivered_since(stage: str, prev: dict, tag: str, since: dt.datetime) -> dt.datetime:
+    """Where the first wait of the hub `tag` must start so that nothing falls between it and the hub `prev` (a roles record)
+    that handed over at `since`: the stamp of the oldest line meant for both that no wait of `prev` has delivered, at most
+    LOST_BACK before `since` (a waiter holds a line for HELD_MAX_S; the rest is a waiter killed meanwhile), else `since`.
+    Older unseen lines are not a waiter's: without the bound a hub with no seen-state would replay its whole shift. A line
+    that any earlier hub of the stage got counts as delivered: a wait that ends without a batch (REPLACED, a kill) saves
+    nothing, so the seen-state of `prev` alone does not have what `prev` passed over. A hub's mark counts only for a line
+    its own filter accepts (it marks what it passes over too), and a state file that cannot be read has no marks."""
+    flts = [hub_filter(stage, t) for t in (prev.get("tag") or "hub", tag)]
+    hubs = [prev] + [r for r in hc.roles_load(stage)["retired"] if r.get("role") == "hub"]
+    states = []  # (the hub's filter, a seen-state of it)
+    for r in hubs:
+        for c in {r.get(k) for k in ("tag", "session", "cli_session_id")} - {None, ""}:
+            try:
+                state = load_state(c)
+            except OSError:
+                continue
+            if isinstance(state, dict) and state:
+                states.append((hub_filter(stage, r.get("tag") or "hub"), state))
+    floor = (since - LOST_BACK).replace(second=0, microsecond=0)  # journal stamps are whole minutes
+    out = since
+    for day in sorted({floor.date(), since.date()}):
+        sid = f"journal:{stage}:{day.isoformat()}"
+        marks = [(f, set((s.get(sid) or {}).get("seen", []))) for f, s in states]
+        for key, text in Source(sid, hc.journal_path(stage, day), "journal", True).poll():
+            parsed = hc.parse_journal_line(text)
+            if (not parsed or not all(f.classify(text) for f in flts)
+                    or any(key in seen and f.classify(text) for f, seen in marks)):
+                continue
+            hh, mm = map(int, parsed[0].split(":"))
+            stamp = dt.datetime.combine(day, dt.time(hh, mm), tzinfo=hc.TZ)
+            if floor <= stamp < out:
+                out = stamp
+    return out
+
+
 def hub_filter(stage: str, tag: str) -> Filter:
     """The Filter of the digest `jwait` that `hub takeover` prints for the hub signing `tag` (bin/hub jwait_command):
-    its own tag and `hub`, the status words, the hub's own lines left out in both signatures. The watchdog asks the
+    its own tag, `hub` and the previous number (hc.hub_wait_tags), the status words, the hub's own lines left out in both signatures. The watchdog asks the
     same question with it ("which lines wait for this hub"), so there is one matcher."""
-    args = argparse.Namespace(match=[hc.status_pattern()], tag=[tag, "hub"], exclude_tag=[], include_own=True)
+    args = argparse.Namespace(match=[hc.status_pattern()], tag=hc.hub_wait_tags(tag), exclude_tag=[], include_own=True)
     flt = Filter(args, None, stage)
     flt.exclude += [tag, f"{stage}-{tag}"]
     return flt
@@ -438,12 +528,17 @@ def main(argv: list) -> int:
     p.add_argument("--idle-until", default=None, metavar="ISO",
                    help="end of the short idle waits; NEXT WAIT writes it, never you (no effect on this wait)")
     p.add_argument("--stream", action="store_true", help="print each batch and keep waiting until the deadline (Monitor)")
+    p.add_argument("--after-takeover", action="store_true",
+                   help="do not end with REPLACED: the wait for the successor's start line")
     args = p.parse_args(argv)
 
-    stage = hc.check_stage(args.stage or hc.default_stage())
+    bad: dict = {}  # registries of other stages that cannot be read: they do not stop a wait
+    stage = hc.check_stage(args.stage or hc.default_stage(bad))
     own_tag = hc.caller_tag(stage)
     caller = args.caller or own_tag or os.environ.get("CLAUDE_CODE_SESSION_ID") or "anon"
-    flt = Filter(args, own_tag, stage)
+    flt = Filter(args, own_tag, stage, bad)
+    if stage in bad:
+        raise bad[stage]
     start = hc.now()
     if args.until:
         deadline = hc.parse_deadline(args.until, start)
@@ -456,12 +551,28 @@ def main(argv: list) -> int:
         raise hc.UsageError("--settle cannot be negative")
     since = since_cutoff(args.since, start) if args.since else None
     idle_until = since_cutoff(args.idle_until, start) if args.idle_until else None
+    awaited = os.environ.get("AWAIT_SESSION") and os.environ["AWAIT_SESSION"] == hc.session_id()  # run by this session's `await`
+    replaced = None if args.after_takeover or awaited else Replaced(stage, own_tag)
+
+    def handed_over() -> bool:
+        by = replaced.by() if replaced else None
+        if by:
+            print(f"REPLACED by {by}: end the turn, arm nothing", flush=True)
+        return bool(by)
+
+    if handed_over():
+        return 0  # armed again after the takeover
 
     journals = JournalSources(stage, start.date() - dt.timedelta(days=1)) if args.journal else None
     partial_after = max(args.settle, 1.0)
     files = [Source(f"file:{os.path.abspath(f)}", Path(os.path.abspath(f)), os.path.basename(f), False, partial_after)
              for f in args.file]
     state = load_state(caller)
+    state_key = caller
+    if args.after_takeover:  # narrow, beside the hub's own wait: what it passes over must not count as seen by the hub
+        state_key = f"{caller}.after-takeover"
+        for sid, rec in load_state(state_key).items():
+            state[sid] = {"seen": list({*rec.get("seen", []), *state.get(sid, {}).get("seen", [])})}
     # Baseline: a journal day the caller has no state for, read at start, is not news, except a
     # day later than the latest day the caller has read (midnight rollover) and lines from --since.
     # Lines that appear after the start are always news. --file sources never baseline: a script
@@ -536,7 +647,7 @@ def main(argv: list) -> int:
             if seen or src.present:
                 updates[src.sid] = (seen, src.present)
         if updates:
-            save_state(caller, updates)
+            save_state(state_key, updates)
 
     def deliver() -> None:
         finish(True)
@@ -569,6 +680,8 @@ def main(argv: list) -> int:
     watch = DeadAgentWatch(stage) if args.journal else None
     try:
         while True:
+            if handed_over():  # before the scan: what is not delivered by now is the successor's, and stays unseen
+                return 0
             if watch:
                 watch.tick()
             if has_source:
@@ -588,16 +701,17 @@ def main(argv: list) -> int:
                 # a stream past its deadline ends with the ALARM even while lines keep coming: the hub re-arms on it
                 print(f"ALARM {args.note}".rstrip() + f" (deadline {fmt_deadline(deadline)})")
                 print_next_wait(args, argv, stage, idle_until)
-                return 3
+                return 0  # lines came with it
             if t >= deadline:
-                finish(bool(held))
+                lines = bool(held)
+                finish(lines)
                 warn_baseline()
-                if held:
+                if lines:
                     print_held([(label, text) for _, _, label, text in held])
                     idle_until = None
                 print(f"ALARM {args.note}".rstrip() + f" (deadline {fmt_deadline(deadline)})")
                 print_next_wait(args, argv, stage, idle_until)
-                return 3
+                return 0 if lines else 3
             time.sleep(POLL_S)
     except KeyboardInterrupt:
         return 130
@@ -739,7 +853,7 @@ def background_wait(idle_s: int) -> tuple:
 
 def print_next_wait(args, argv: list, stage: str, idle_until=None) -> None:
     """The NEXT WAIT line of a Claude hub's journal waiter (see the module doc)."""
-    if not args.journal or hc.host_engine() == "codex":
+    if not args.journal or args.after_takeover or hc.host_engine() == "codex":
         return
     rest = " ".join(shlex.quote(a) for a in next_wait_argv(argv))
     busy = stage_busy(stage)

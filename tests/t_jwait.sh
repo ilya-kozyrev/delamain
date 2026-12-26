@@ -282,10 +282,13 @@ grep -q '^HELD (did not wake you): 2 lines' $O/o10.out; check $? 0 "…the held 
 grep -q 'FYI merged my side' $O/o10.out && grep -q 'LIMIT Codex 7d ahead' $O/o10.out; check $? 0 "…both of them"
 # held alone: no wake until the deadline, where they are printed with the ALARM
 ( armed $O/o11.out; $B/jlog --tag stage-b-hub-3 "@hub FYI only chatter" >/dev/null ) &
+t0=$(date +%s)
 HUB_TAG=hub-16 $B/jwait --journal --stage stage-a --tag hub-16 --tag hub --hub-events --settle 1 --for 4s --note r11 --caller s10 > $O/o11.out 2>&1; rc=$?
-check $rc 3 "negative: a held line alone does not wake (deadline)"
+check $rc 0 "a held line printed at the deadline: exit 0, lines were delivered"
+[ $(( $(date +%s) - t0 )) -ge 4 ]; check $? 0 "negative: a held line alone does not wake before the deadline"
 grep -q 'FYI only chatter' $O/o11.out && grep -q '^ALARM r11' $O/o11.out; check $? 0 "…it is printed with the ALARM"
 HUB_TAG=hub-16 $B/jwait --journal --stage stage-a --tag hub-16 --tag hub --hub-events --settle 0 --for 2s --caller s10 > $O/o11b.out 2>&1
+check $? 3 "control: an empty deadline is still exit 3"
 ! grep -q 'only chatter' $O/o11b.out; check $? 0 "…and is not delivered again"
 # a held line killed before delivery is not lost
 ( armed $O/o12.out; $B/jlog --tag stage-b-hub-3 "@hub FYI survives a kill" >/dev/null ) &
@@ -316,12 +319,20 @@ grep -q 'first-batch' $O/o16.out && grep -q 'second-batch' $O/o16.out && grep -q
 t0=$(date +%s)
 HUB_TAG=hub-16 bounded 30 $B/jwait --journal --stage stage-a --tag hub-16 --tag hub --hub-events --stream --settle 1 --for 4s --note r17 --caller s17 > $O/o17.out 2>&1; rc=$?
 el=$(( $(date +%s) - t0 )); wait $bp
-check "$rc:$(grep -c '^ALARM r17' $O/o17.out)" "3:1" "--stream ends at the deadline under a steady stream of lines"
+check "$rc:$(grep -c '^ALARM r17' $O/o17.out)" "0:1" "--stream ends at the deadline under a steady stream of lines, with lines: exit 0"
 [ $el -le 9 ]; check $? 0 "…within a settle of it (${el}s)"
 # a repeated `hub` tag (a hub registered with the tag `hub` itself) still holds
 ( armed $O/o18.out; $B/jlog --tag stage-b-hub-3 "@hub FYI repeated tag" >/dev/null ) &
 $B/jwait --journal --stage stage-a --tag hub --tag hub --hub-events --settle 1 --for 4s --note r18 --caller s18 > $O/o18.out 2>&1; rc=$?
-check $rc 3 "a repeated --tag hub: another hub's plain line is still held"
+check "$rc:$(grep -c '^HELD' $O/o18.out):$(grep -c '^NEW' $O/o18.out)" "0:1:0" "a repeated --tag hub: another hub's plain line is still held"
+# a stream whose deadline finds only a held line; an alarm time (--until) with one; several sources, the held line in one
+for f in "--stream --for 6s" "--until" "--file $O/quiet.log --for 6s"; do
+  [ "$f" = --until ] && f="--until $(utc_iso_s 8)"
+  ( armed $O/o18b.out; $B/jlog --tag stage-b-hub-3 "@hub FYI at the end" >/dev/null ) &
+  HUB_TAG=hub-16 $B/jwait --journal --stage stage-a --tag hub-16 --tag hub --hub-events --settle 0 --note r18b --caller s10 $f > $O/o18b.out 2>&1; rc=$?
+  wait $!; check "$rc:$(grep -c 'FYI at the end' $O/o18b.out):$(grep -c '^ALARM r18b' $O/o18b.out)" "0:1:1" "held line at the deadline (${f%% *}): exit 0, the ALARM stays in the text"
+  : > $O/o18b.out
+done
 # held max beats an active settle: a held line, then a waking line with a long settle, come out at HELD_MAX
 ( armed $O/o24.out; $B/jlog --tag stage-b-hub-3 "@hub FYI before settle" >/dev/null; sleep 2; $B/jlog --tag builder "DONE settle-long" >/dev/null ) &
 t0=$(date +%s)

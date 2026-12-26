@@ -1053,7 +1053,7 @@ def free_worktree_name(root: Path, base: str) -> str:
 def jwait_command(stage: str, succ: int, since: str, timeout_s: int) -> str:
     match = shlex.quote(r"\[hub-" + str(succ) + r"\] start:")
     return (f"{tool('jwait')} --journal --stage {stage} --match {match} --since {since} "
-            f"--settle 1 --for {timeout_s}s --note \"no takeover by hub-{succ}\"")
+            f"--settle 1 --for {timeout_s}s --note \"no takeover by hub-{succ}\" --after-takeover")
 
 
 def report(stage: str, s: Successor, pend: dict, timeout_s: int) -> None:
@@ -1149,12 +1149,12 @@ def wait_hint(stage: str, pend: dict) -> str:
         at = (hc.now() + hc.dt.timedelta(seconds=left)).strftime("%H:%M")
         return (f"a run of `hub succeed` holds the shift until about {at}; wait (Bash run_in_background: true): "
                 f"{tool('jwait')} --journal --stage {stage} --match {match} --settle 1 --for {left}s "
-                f"--note \"retry hub succeed\" — then retry")
+                f"--note \"retry hub succeed\" --after-takeover — then retry")
     left = max(30, int(takeover_timeout() - _age(pend)))
     alive = (f"`claude agents` lists {pend.get('id')}" if pend.get("kind") == "bg"
              else f"`agent status {pend.get('role')}` says it runs")
     return (f"wait for its takeover (Bash run_in_background: true): {tool('jwait')} --journal --stage {stage} "
-            f"--match {match} --settle 1 --for {left}s --note \"no takeover by hub-{succ}\"; on ALARM: "
+            f"--match {match} --settle 1 --for {left}s --note \"no takeover by hub-{succ}\" --after-takeover; on ALARM: "
             + (f"`{tool('hub')} succeed --stage {stage} --fallback`" if pend.get("kind") == "bg" else
                f"`{tool('hub')} succeed --stage {stage} --again --handoff <the handoff>` unless {alive}"))
 
