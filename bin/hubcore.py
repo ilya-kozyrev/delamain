@@ -1782,7 +1782,11 @@ def default_stage(bad: Optional[dict] = None) -> str:
     if env:
         return env
     tag = os.environ.get("HUB_TAG", "").strip() or None
-    own = own_stage(tag, bad) or (own_stage(None, bad) if tag else None)
+    own = own_stage(tag, bad)
+    if tag and not own:
+        if bad:  # the registry with this tag may be the unreadable one: another tag's stage would be a guess
+            raise next(iter(bad.values()))
+        own = own_stage(None, bad)
     if own:
         return own
     if session_id() and other_stage_tag("", None, unique=False, bad=bad):

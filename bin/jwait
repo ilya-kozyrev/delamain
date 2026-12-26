@@ -365,18 +365,28 @@ def undelivered_since(stage: str, prev: dict, tag: str, since: dt.datetime) -> d
     LOST_BACK before `since` (a waiter holds a line for HELD_MAX_S; the rest is a waiter killed meanwhile), else `since`.
     Older unseen lines are not a waiter's: without the bound a hub with no seen-state would replay its whole shift. A line
     that any earlier hub of the stage got counts as delivered: a wait that ends without a batch (REPLACED, a kill) saves
-    nothing, so the seen-state of `prev` alone does not have what `prev` passed over."""
+    nothing, so the seen-state of `prev` alone does not have what `prev` passed over. A hub's mark counts only for a line
+    its own filter accepts (it marks what it passes over too), and a state file that cannot be read has no marks."""
     flts = [hub_filter(stage, t) for t in (prev.get("tag") or "hub", tag)]
     hubs = [prev] + [r for r in hc.roles_load(stage)["retired"] if r.get("role") == "hub"]
-    states = [load_state(c) for c in {r.get(k) for r in hubs for k in ("tag", "session", "cli_session_id")} if c]
+    states = []  # (the hub's filter, a seen-state of it)
+    for r in hubs:
+        for c in {r.get(k) for k in ("tag", "session", "cli_session_id")} - {None, ""}:
+            try:
+                state = load_state(c)
+            except OSError:
+                continue
+            if isinstance(state, dict) and state:
+                states.append((hub_filter(stage, r.get("tag") or "hub"), state))
     floor = (since - LOST_BACK).replace(second=0, microsecond=0)  # journal stamps are whole minutes
     out = since
     for day in sorted({floor.date(), since.date()}):
         sid = f"journal:{stage}:{day.isoformat()}"
-        seen = {k for s in states for k in (s.get(sid) or {}).get("seen", [])}
+        marks = [(f, set((s.get(sid) or {}).get("seen", []))) for f, s in states]
         for key, text in Source(sid, hc.journal_path(stage, day), "journal", True).poll():
             parsed = hc.parse_journal_line(text)
-            if not parsed or key in seen or not all(f.classify(text) for f in flts):
+            if (not parsed or not all(f.classify(text) for f in flts)
+                    or any(key in seen and f.classify(text) for f, seen in marks)):
                 continue
             hh, mm = map(int, parsed[0].split(":"))
             stamp = dt.datetime.combine(day, dt.time(hh, mm), tzinfo=hc.TZ)

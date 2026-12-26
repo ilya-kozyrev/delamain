@@ -239,6 +239,12 @@ env $C=$PEER HUB_TAG=hub-9 "$B/jwait" --journal --stage u2 --for 1s > $O/u2.out 
 env $C=$PEER "$B/jwait" --for 1s > $O/u3.out 2>&1; check $? 3 "…nor one that has to find its stage"
 env $C=$OLD "$B/jwait" --journal --stage u1 --for 1s > $O/u1.out 2>&1; check $? 1 "the caller's own unreadable registry is an error, as before"
 chmod 600 $O/u1/roles.json
+# round 2: registered in two stages under different tags, and the registry with $HUB_TAG is the unreadable one
+TWO=$(uid 7); mkdir -p $O/w1 $O/w2; hub w1 $TWO hub-44; "$B/roles" set --stage w2 exec $TWO --kind cli --tag exec-7 > /dev/null
+env $C=$TWO HUB_TAG=hub-44 "$B/jwait" --for 1s > $O/w0.out 2>&1; check $? 3 "control: \$HUB_TAG finds its stage while the registry can be read"
+chmod 0 $O/w1/roles.json
+env $C=$TWO HUB_TAG=hub-44 "$B/jwait" --for 1s > $O/w1.out 2>&1; check $? 1 "\$HUB_TAG not found and a registry unreadable: an error, not the stage of another tag"
+chmod 600 $O/w1/roles.json
 }
 
 # ---- 8. …and what the successor's first wait gets: no handoff file, a young shift, an inherited line, a narrow wait beside
@@ -285,6 +291,20 @@ stage k5; note k5; line k5 20 "[exec-1] @hub-4 the answer is needed"; take k5 $N
 "$B/jlog" --stage k5 --tag exec-1 "@hub-4 one more thing" > /dev/null
 first k5.dig $NEW k5.new; got k5.new 'the answer is needed' 0 "an undelivered line to the previous number reaches the successor"
 got k5.new 'one more thing' 0 "…and so does one written after the takeover"
+# round 2: hub-4 only passed over a line to hub-5 (and marked it as seen); hub-5 is replaced before it delivers it
+stage k6; note k6; W k6 k6 $C=$OLD --; line k6 20 "[exec-1] @hub-5 written ahead"; line k6 20 "[exec-1] DONE for hub-4"; rc k6 > /dev/null
+take k6 $NEW k6.dig --handoff $O/k6/HANDOFF-hub-x.md
+W k6b k6 $C=$NEW HUB_TAG=hub-5 -- --tag hub-5 --settle 60 --since "$(utc_iso -22)"; sleep 3; take k6 $THIRD k6c.dig --handoff $O/k6/HANDOFF-hub-x.md
+replaced k6b "$(rc k6b)" hub-6 "k6: the second hub is replaced before it delivers"
+first k6c.dig $THIRD k6.new; got k6.new 'written ahead' 0 "a line that an earlier hub only passed over reaches the third"
+# round 2: the state file of a hub long gone cannot be read (a directory: an error for root too)
+stage k7; note k7; mkdir -p $O/.jwait-state/hub-2.json
+python3 - $O/k7/roles.json <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text()); d["retired"].insert(0, {"role": "hub", "tag": "hub-2", "session": "gone"}); p.write_text(json.dumps(d))
+PY
+line k7 20 "[peer-hub-9] @hub FYI beside a broken state file"; take k7 $NEW k7.dig --handoff $O/k7/HANDOFF-hub-x.md
+first k7.dig $NEW k7.new; got k7.new 'beside a broken state file' 0 "an unreadable state file of an old hub does not stop the search"
 wait; }
 
 PARTS="${JWAIT_TEST_PARTS:-1 2 3 4 5 6 7 8}"
