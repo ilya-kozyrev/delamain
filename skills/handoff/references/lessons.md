@@ -80,7 +80,9 @@ stays promotable, the takeover prints "lessons left promotable: L-… (its whole
 …)", and the digest keeps listing them. The journal gets one line `@hub lessons need action — …` per lesson, once: again only
 when its rule text or the reason changes (`<stage>/lessons-left.json`). For a full section the line names the least proven
 rule (fewest helped shifts) and the command that swaps them, `hub lessons --stage S --retire L-…`: run it if that rule is
-worth less than the waiting one. The retired entry keeps its text in lessons.md; to undo, change its status back. If lessons.md or
+worth less than the waiting one. The retired entry keeps its text in lessons.md. To undo, set its status
+back to `proposed` and keep its `helped` verdicts: the next takeover promotes it when there is room (`promoted` alone does
+not bring the line back: restore the line by hand with it). If lessons.md or
 hub-rules.md changes while the takeover writes (a hub that still runs adds a verdict), it plans again once, and after a
 second change writes nothing and says so.
 

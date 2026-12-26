@@ -787,6 +787,95 @@ p = sys.argv[1]; t = open(p, encoding="utf-8").read()
 open(p, "w", encoding="utf-8").write(t.replace("(L-003, lessons.md, auto)", "(L-003, lessons.md)"))
 PY
 $B/hub lessons --stage stage-f --retire L-003 > $R/f2.out 2>&1; check $? 2 "hub lessons --retire: a hand-written line is refused (the tool takes back only its own)"
+# 14c. the edges of the swap: one check each, over a stage written anew by round.py (its first argument names the check)
+mkdir -p $R/stage-e
+cat > $R/round.py <<'PY'
+import argparse, contextlib, importlib.machinery, importlib.util, io, subprocess, sys, time
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader("hubmod", sys.argv[1] + "/hub")
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("hubmod", loader)); loader.exec_module(m)
+d = m.hc.root() / "stage-e"; L, H = d / "lessons.md", d / "hub-rules.md"
+def entry(i, status, helped, text):
+    return f"## L-{i:03d} — when {i}\n- status: {status}\n- lesson: {text}\n" + "".join(
+        f"- verdict: hub-{s} 2026-11-0{s} helped — e\n" for s in range(1, helped + 1)) + "\n"
+def auto(i, text): return f"- when {i}: {text} (L-{i:03d}, lessons.md, auto)\n"
+def setup(entries, body, used):
+    """The section holds `body` and one hand-written line that fills it up to `used` bytes."""
+    sec = "## Promoted lessons\n\n" + body
+    H.write_text(sec + "- " + "p" * (used - len(sec.encode()) - 3) + "\n", encoding="utf-8"); L.write_text(entries, encoding="utf-8")
+    return m.planned_promotion("stage-e", "hub-9", (entries, H.read_text(encoding="utf-8")), H)
+def retire(*ids):
+    """(exit code, output): the failures of the command are its exceptions"""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            rc = m.cmd_lessons(argparse.Namespace(stage="stage-e", retire=list(ids)))
+        except m.hc.UsageError as e:
+            rc = 2; print(e)
+        except m.hc.Failure as e:
+            rc = 1; print(e)
+    return rc, out.getvalue()
+def journal(): return "".join(p.read_text(encoding="utf-8") for p in d.glob("coordinator/work/journal-*.md"))
+P, text = "promoted: hub-rules.md 2026-11-01", "do this and then check that."
+case = sys.argv[2]
+if case == "write":   # hub-rules.md cannot be written: the old rule still acts, so it is no success
+    setup(entry(1, P, 2, text) + entry(2, "proposed", 2, text), auto(1, text), 4090)
+    real = m.hc.atomic_write
+    def failing(path, body):
+        if Path(path).name == "hub-rules.md":
+            raise OSError(28, "No space left on device")
+        real(path, body)
+    m.hc.atomic_write = failing
+    rc, out = retire("L-001")
+    assert rc == 1 and "L-001" in H.read_text() and "status: retired" in L.read_text(), (rc, out)
+    assert "still in" in out and "still in" in journal(), (out, journal())
+    m.hc.atomic_write = real
+    rc, out = retire("L-001")   # the same command again finishes it
+    assert rc == 0 and "(L-001," not in H.read_text() and "(L-002, lessons.md, auto)" in H.read_text(), (rc, out)
+elif case == "later":   # a smaller lesson after the waiting one takes the room left: the advice counts with it
+    big = "x" * 110
+    done, left, *_ = setup(entry(1, P, 2, "a" * 60) + entry(4, P, 2, "b" * 20) + entry(2, "proposed", 2, big) + entry(3, "proposed", 2, "c"),
+                           auto(1, "a" * 60) + auto(4, "b" * 20), 4040)
+    assert done == ["L-003"] and len(left) == 1, (done, left)
+    ids = m.lesson_ids(left[0].split("--retire ")[1])
+    m.promote_lessons("stage-e", "hub-9", False)
+    rc, out = retire(*ids)
+    assert rc == 0 and "(L-002, lessons.md, auto)" in H.read_text(), (ids, out)
+elif case == "twice":   # one id on two entries: which one is meant is not the tool's guess
+    setup(entry(1, P, 2, text) + entry(1, "proposed", 1, "another."), auto(1, text), 4000)
+    before = L.read_text(), H.read_text()
+    rc, out = retire("L-001")
+    assert rc == 2 and "lines 1, 7" in out and (L.read_text(), H.read_text()) == before, (rc, out)
+elif case == "orphan":   # a line whose entry is gone from lessons.md does not end the search
+    left = setup(entry(1, P, 2, text) + entry(2, "proposed", 2, text), auto(7, "no entry.") + auto(1, text), 4090)[1]
+    assert "--retire L-001`" in left[0], left
+elif case == "mention":   # a hand-written line that mentions the waiting lesson is not its line
+    left = setup(entry(1, P, 5, text) + entry(2, "proposed", 2, text), auto(1, text) + "- see also L-002 (L-900, lessons.md)\n", 4090)[1]
+    assert "--retire L-002`" in left[0], left
+    before = H.read_text(); rc, out = retire("L-002")
+    assert rc == 0 and "status: retired" in L.read_text() and H.read_text() == before, (rc, out)
+elif case == "undo":   # skills/handoff/references/lessons.md: back to `proposed`, the next takeover promotes it with room
+    setup(entry(1, P, 2, text), auto(1, text), 3000)
+    assert retire("L-001")[0] == 0 and "(L-001," not in H.read_text()
+    L.write_text(__import__("re").sub(r"- status: retired.*", "- status: proposed", L.read_text()))
+    assert m.promote_lessons("stage-e", "hub-9", False)[0] == ["L-001"] and "(L-001, lessons.md, auto)" in H.read_text()
+elif case == "lock":   # a takeover or another --retire holds the stage's lock: the command waits for it
+    setup(entry(1, P, 2, text), auto(1, text), 3000)
+    before = L.read_text()
+    with m.autopilot.state_lock("stage-e"):
+        run = subprocess.Popen([sys.argv[1] + "/hub", "lessons", "--stage", "stage-e", "--retire", "L-001"], stdout=subprocess.DEVNULL)
+        time.sleep(4)
+        waited = run.poll() is None and L.read_text() == before
+    assert run.wait(60) == 0 and waited and "status: retired" in L.read_text(), waited
+PY
+edge(){ python3 $R/round.py $B "$1" > $R/edge-$1.out 2>&1; rc=$?; [ $rc = 0 ] || tail -1 $R/edge-$1.out | cut -c1-600; check $rc 0 "swap: $2"; }
+edge write "hub-rules.md not written is exit 1, said and journaled; the same command again finishes it"
+edge later "the advice counts the smaller lesson promoted in the same pass"
+edge twice "an id with two entries is refused with their lines, nothing written"
+edge orphan "a line without an entry is skipped, the next candidate is named"
+edge mention "a waiting lesson that a hand-written line mentions can be retired as advised"
+edge undo "back to proposed, a retired lesson is promoted again when there is room"
+edge lock "the command waits for the stage's lock"
 # 15. a `hurt` after the promotion: the next takeover takes the rule line back and says so; the other lines stay
 printf -- '- verdict (L-001, hub-9 06.11): hurt — it blocked a merge\n' >> $L
 $B/hub takeover --stage stage-a --session $HUB2 --handoff $C/on3-done.md > $R/pr7.out 2>&1; check $? 0 "hurt after promotion: takeover"

@@ -157,7 +157,8 @@ lesson (helped from 2 shifts, no hurt): a line in `## Promoted lessons` of <stag
 That section is capped at 4 KiB. A lesson with no room stays promotable; the takeover journals it to the hub once (again
 only when its rule text or the reason changes), the digest keeps naming it, with the least proven line and the command that
 swaps them. lessons --retire is that command: it writes `retired` into the entries (their text stays in lessons.md), takes
-the takeover's own lines of them out of the section, promotes what now fits and journals it. A hand-written line is refused.
+the takeover's own lines of them out of the section, promotes what now fits and journals it. A hand-written line and
+an id with two entries are refused (exit 2); exit 1 means a file could not be written: run it again.
 succeed starts the successor of an automatic handoff (autopilot, AGENT_HUB_AUTO_HANDOFF; bin/autopilot.py): it checks the
 chain (AGENT_HUB_AUTO_HANDOFF_CHAIN automatic handoffs in a row without the owner; at the limit it journals that and
 exits 3), then starts `claude --bg --remote-control <stage>-hub-<n+1>` from the main checkout of --cwd (default: the
@@ -512,6 +513,10 @@ PROMOTED_MAX_BYTES = 4096   # the cap hooks/handoff_size.py puts on hand edits o
 PROMOTED_HEAD_RE = re.compile(r"##[ \t]+Promoted lessons\b", re.IGNORECASE)
 
 
+# the reasons promote_lessons gives for a pass that wrote nothing, or not all; the other reasons are about the lesson itself
+LESSONS_UNWRITTEN_RE = re.compile(r"^[^(]*\((?:cannot (?:read|write): |lessons\.md or hub-rules\.md changed twice )")
+
+
 def lesson_ids(text: str) -> list:
     """The lesson ids of `text`: `L-002`, `L-001/L-005`, `L-001/002`, `L-034, L-036`."""
     ids = []
@@ -755,7 +760,9 @@ def no_room(stage: str, e, rules: str, entries, rules_path: Path) -> str:
     short = promoted_section_bytes(with_promoted_rule(rules, lesson_rule(e))) - PROMOTED_MAX_BYTES
     helped, out = {x[0]: x[3] for x in entries}, []
     for lid, n in sorted(auto_rules(rules).items(), key=lambda r: (helped.get(r[0], 0), -r[1])):
-        if short <= 0 or lid not in helped or helped[lid] > e[3]:
+        if lid not in helped:   # its entry is gone from lessons.md: --retire has nothing to mark
+            continue
+        if short <= 0 or helped[lid] > e[3]:
             break
         out.append(lid)
         short -= n
@@ -805,11 +812,12 @@ def planned_promotion(stage: str, tag: str, snap: tuple, rules_path: Path) -> tu
         listed = b and re.search(rf"\({re.escape(e[0])}, lessons\.md(?:, auto)?\)", rules[b[1]:b[2]])
         candidate = rules if listed else with_promoted_rule(rules, lesson_rule(e))
         if promoted_section_bytes(candidate) > PROMOTED_MAX_BYTES:
-            left.append(no_room(stage, e, rules, entries, rules_path))
+            left.append(e)   # the advice is written below: a later, shorter lesson may still take the room left
             continue
         rules = candidate
         set_lesson_status(lines, e, status)
         done.append(e[0])
+    left = [x if isinstance(x, str) else no_room(stage, x, rules, entries, rules_path) for x in left]
     return done, left, removed, "".join(lines), rules
 
 
@@ -852,9 +860,15 @@ def promote_lessons(stage: str, tag: str, dry_run: bool) -> tuple:
 
 
 def cmd_lessons(a) -> int:
-    """hub lessons --retire: the written status `retired` for the named lessons, then a promotion pass, which takes their
-    lines out of the section and promotes what now fits."""
+    """hub lessons --retire, under the lock a takeover holds: two of them, or one and a takeover, run one after another."""
     stage = hc.check_stage(a.stage)
+    with autopilot.state_lock(stage):
+        return retire_lessons(stage, a)
+
+
+def retire_lessons(stage: str, a) -> int:
+    """Write the status `retired` for the named lessons, then make a promotion pass, which takes their lines out of the
+    section and promotes what now fits. A pass that could not write is exit 1 and says what is left to do."""
     tag = hc.caller_tag(stage) or "owner"
     lessons, rules_path = lessons_path(stage), hc.root() / stage / "hub-rules.md"
     ids = list(dict.fromkeys(a.retire))
@@ -868,18 +882,34 @@ def cmd_lessons(a) -> int:
             found = [e for e in entries if e[0] == lid]
             if not found:
                 raise hc.UsageError(f"no entry {lid} in {lessons}; nothing was changed")
-            if lid in listed and lid not in auto_rules(rules):
+            if len(found) > 1:
+                raise hc.UsageError(f"{lid} has {len(found)} entries in {lessons}, lines {', '.join(str(e[6]) for e in found)}: "
+                                    "give each its own id; nothing was changed")
+            # a promotable lesson has no line of its own yet: a hand-written line only mentions it
+            if found[0][2] != "promotable" and lid in listed and lid not in auto_rules(rules):
                 raise hc.UsageError(f"the line of {lid} in {rules_path} was written or merged by hand: edit it there; "
                                     "nothing was changed")
-            for e in found:
-                set_lesson_status(lines, e, f"- status: retired: {hc.now():%Y-%m-%d} {tag} — gave up its place in "
-                                            "## Promoted lessons (hub lessons --retire)\n")
+            set_lesson_status(lines, found[0], f"- status: retired: {hc.now():%Y-%m-%d} {tag} — gave up its place in "
+                                               "## Promoted lessons (hub lessons --retire)\n")
         if lessons_snapshot(lessons, rules_path) != snap:
             raise hc.Failure("lessons.md or hub-rules.md changed meanwhile; nothing was changed, run it again")
         hc.atomic_write(lessons, "".join(lines))
     except (OSError, UnicodeDecodeError) as err:
         raise hc.Failure(f"cannot retire {', '.join(ids)}: {err}") from None
     promoted, left, _ = promote_lessons(stage, tag, False)
+    failed = [i for i in left if LESSONS_UNWRITTEN_RE.search(i)]
+    try:   # what counts is the file: a rule whose line is still there still acts
+        now = auto_rules(rules_path.read_text(encoding="utf-8")) if rules_path.exists() else {}
+        stay = [i for i in ids if i in now]
+    except (OSError, UnicodeDecodeError) as err:
+        stay, failed = [], failed + [f"{rules_path} cannot be read: {type(err).__name__}"]
+    if failed or stay:
+        line = (f"lessons: NOT finished: {', '.join(ids)} retired in lessons.md"
+                + (f", but the line of {', '.join(stay)} is still in {rules_path}" if stay else "")
+                + (f" ({'; '.join(failed)})" if failed else "")
+                + "; the next takeover or the same command again finishes it")
+        hc.journal_append(stage, tag, line)
+        raise hc.Failure(line)
     line = (f"lessons: retired {', '.join(ids)} (the text stays in lessons.md)"
             + (f"; promoted {', '.join(promoted)} to {rules_path}" if promoted else ""))
     hc.journal_append(stage, tag, line)
