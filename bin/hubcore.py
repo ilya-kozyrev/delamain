@@ -1773,19 +1773,22 @@ def now() -> dt.datetime:
     return dt.datetime.now(TZ)
 
 
-def default_stage() -> str:
+def default_stage(bad: Optional[dict] = None) -> str:
     """The stage a tool works in without --stage: $HUB_STAGE, else the stage whose registry lists the calling session
     (own_stage, the lookup signing_tag does), else `default`. A session registered somewhere that cannot be told apart
-    (several stages, none under $HUB_TAG alone) is refused instead of writing to `default`, where its hub never reads."""
+    (several stages, none under $HUB_TAG alone) is refused instead of writing to `default`, where its hub never reads.
+    `bad` (see other_stage_tag): registries that cannot be read stop only a caller found in no other one."""
     env = os.environ.get("HUB_STAGE", "").strip()
     if env:
         return env
     tag = os.environ.get("HUB_TAG", "").strip() or None
-    own = own_stage(tag) or (own_stage(None) if tag else None)
+    own = own_stage(tag, bad) or (own_stage(None, bad) if tag else None)
     if own:
         return own
-    if session_id() and other_stage_tag("", None, unique=False):
+    if session_id() and other_stage_tag("", None, unique=False, bad=bad):
         raise UsageError("this session is registered in several stages: pass --stage or set $HUB_STAGE")
+    if bad:
+        raise next(iter(bad.values()))
     return DEFAULT_STAGE
 
 
@@ -2070,6 +2073,13 @@ def detached(stage: str, rec: dict, engine: Optional[str] = None):
     return None
 
 
+def hub_wait_tags(tag: str) -> list:
+    """The tags a hub's own wait listens to: its tag, `hub`, and the previous number, whose hub no longer waits: a line
+    `@hub-4 …` written before or after the takeover is for hub-5."""
+    m = re.fullmatch(r"hub-(\d+)", tag or "")
+    return [tag, "hub"] + ([f"hub-{int(m.group(1)) - 1}"] if m and int(m.group(1)) > 1 else [])
+
+
 def hub_number(tag) -> Optional[int]:
     m = HUB_NUMBER_RE.fullmatch(tag.strip()) if isinstance(tag, str) else None
     return int(m.group(1)) if m else None
@@ -2176,7 +2186,7 @@ def caller_tag(stage: str) -> Optional[str]:
         return os.environ["HUB_TAG"].strip()
     try:
         hit = role_for_caller(stage)
-    except (OSError, Failure):
+    except Failure:
         return None
     if hit:
         return hit[1].get("tag") or hit[0]
@@ -2187,22 +2197,34 @@ def registered_tag(stage: str) -> Optional[str]:
     """The tag this session has in the registry of `stage` (role_for_caller), else None."""
     try:
         hit = role_for_caller(stage)
-    except (OSError, Failure, UsageError):  # asked over every stage: one bad registry must not stop a tool elsewhere
+    except (Failure, UsageError):
         return None
     return (hit[1].get("tag") or hit[0]) if hit else None
 
 
-def other_stage_tag(target: str, tag: Optional[str] = None, unique: bool = True) -> Optional[tuple]:
+def other_stage_tag(target: str, tag: Optional[str] = None, unique: bool = True,
+                    bad: Optional[dict] = None) -> Optional[tuple]:
     """(stage, tag) of this session in the registry of a stage other than `target`; with `tag`, only a registration
     carrying that tag. None when there is none or more than one (ambiguous: the caller must not guess a stage);
-    unique=False returns the first of several."""
+    unique=False returns the first of several. A registry that cannot be read raises; with `bad` it is passed over and
+    noted there ({stage: error}), for a caller that must not stop because of another stage's (jwait)."""
     if not session_id():
         return None
     try:
         names = sorted(d.name for d in root().iterdir() if d.name != target and (d / "roles.json").is_file())
     except OSError:
         return None
-    hits = [(n, t) for n in names for t in [registered_tag(n)] if t and (tag is None or t == tag)]
+    hits = []
+    for n in names:
+        try:
+            t = registered_tag(n)
+        except OSError as e:
+            if bad is None:
+                raise
+            bad[n] = e
+            continue
+        if t and (tag is None or t == tag):
+            hits.append((n, t))
     return hits[0] if len(hits) == 1 or (hits and not unique) else None
 
 
@@ -2227,13 +2249,13 @@ def retired_hub_tag() -> Optional[tuple]:
     return max(hits)[1:] if hits else None
 
 
-def own_stage(tag: Optional[str]) -> Optional[str]:
+def own_stage(tag: Optional[str], bad: Optional[dict] = None) -> Optional[str]:
     """The caller's own stage: $HUB_STAGE, else the only registry that lists this session under `tag`; None when it
-    cannot be told."""
+    cannot be told. `bad`: see other_stage_tag."""
     own = os.environ.get("HUB_STAGE", "").strip()
     if own:
         return own if STAGE_RE.fullmatch(own) else None
-    found = other_stage_tag("", tag)
+    found = other_stage_tag("", tag, bad=bad)
     return found[0] if found else None
 
 

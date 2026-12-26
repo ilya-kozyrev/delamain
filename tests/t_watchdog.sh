@@ -689,8 +689,8 @@ import hubcore as hc
 l = importlib.machinery.SourceFileLoader("jwait_t", sys.argv[1] + "/jwait")
 jw = importlib.util.module_from_spec(importlib.util.spec_from_loader("jwait_t", l)); l.exec_module(jw)
 f = jw.hub_filter("stage-a", "hub-3")
-assert f.tags == ["hub-3", "hub"] and [p.pattern for p in f.patterns] == [hc.status_pattern()], (f.tags, f.patterns)
-yes = ["- 10:00 [exec-1] DONE x", "- 10:00 [exec-1] @hub-3 look", "- 10:00 [exec-1] @hub look", "- 10:00 [core-c-hub-9] @stage-a-hub-3 look",
+assert f.tags == ["hub-3", "hub", "hub-2"] and [p.pattern for p in f.patterns] == [hc.status_pattern()], (f.tags, f.patterns)
+yes = ["- 10:00 [exec-1] DONE x", "- 10:00 [exec-1] @hub-3 look", "- 10:00 [exec-1] @hub look", "- 10:00 [core-c-hub-9] @stage-a-hub-3 look", "- 10:00 [exec-1] @hub-2 look",
        "- 10:00 [watchdog] @hub OVERDUE Q-A-001 default: x"]
 no = ["- 10:00 [hub-3] DONE x", "- 10:00 [hub-3/sub] DONE x", "- 10:00 [exec-1] chatter", "- 10:00 [exec-1] @hub-30 look",
       "- 10:00 [stage-a-hub-3] DONE x"]

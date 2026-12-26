@@ -24,6 +24,16 @@ replaced(){ check "$2:$(cat "$O/$1.out")" "0:REPLACED by $3: end the turn, arm n
 stays(){ check "$2:$(grep -c 'DONE after' "$O/$1.out"):$(grep -c REPLACED "$O/$1.out")" "0:1:0" "$3"; }
 C="CLAUDE_CODE_SESSION_ID"; T_OUT="$(mktemp -d)/part"
 
+# line STAGE MINUTES-AGO TEXT: a journal line with an older stamp
+line(){ python3 - "$B" "$1" "$2" "$3" <<'PY'
+import datetime as dt, sys
+sys.path.insert(0, sys.argv[1])
+import hubcore as hc
+at = hc.now() - dt.timedelta(minutes=int(sys.argv[3])); p = hc.journal_path(sys.argv[2], at.date()); p.parent.mkdir(parents=True, exist_ok=True)
+with open(p, "a") as fh: fh.write(f"- {at:%H:%M} {sys.argv[4]}\n")
+PY
+}
+
 # ---- 1. running waits end, whatever their form; an undelivered line stays unseen
 part1(){ prep
 mkdir -p "$O/peer"; hub peer "$PEER" hub-9
@@ -171,14 +181,6 @@ check $? 0 "50 cycles over an unchanged registry: 50 stats, no read"
 # ---- 6. nothing is lost between the two: `hub takeover` starts the successor's --since at the oldest held line the old hub
 # never got, though it is older than the handoff
 part6(){ prep; mkdir -p "$O/peer"; hub peer "$PEER" hub-9
-line(){ python3 - "$B" "$1" "$2" "$3" <<'PY'
-import datetime as dt, sys
-sys.path.insert(0, sys.argv[1])
-import hubcore as hc
-at = hc.now() - dt.timedelta(minutes=int(sys.argv[3])); p = hc.journal_path(sys.argv[2], at.date()); p.parent.mkdir(parents=True, exist_ok=True)
-with open(p, "a") as fh: fh.write(f"- {at:%H:%M} {sys.argv[4]}\n")
-PY
-}
 since_age(){ python3 - "$1" <<'PY'
 import datetime as dt, re, sys
 t = dt.datetime.fromisoformat(re.search(r"jwait --journal .*--since (\S+)", open(sys.argv[1]).read())[1]).replace(tzinfo=dt.timezone.utc)
@@ -212,7 +214,80 @@ eval "env $C=$NEW \"$B/jwait\" $cmd --settle 0 --for 20s" > $O/succ.out 2>&1
 grep -q 'held and never delivered' $O/succ.out; check $? 0 "the successor's first wait delivers the held line"
 }
 
-PARTS="${JWAIT_TEST_PARTS:-1 2 3 4 5 6}"
+# ---- 7. round 1 of the review: a wait of `await`, an unreadable registry of the caller's own stage, NEXT WAIT
+part7(){ prep
+stage a1; : > $O/ci.log
+env $C=$OLD HUB_TAG=hub-4 "$B/await" --stage a1 --ok PASSED --label CI --log $O/aw.log -- "$B/jwait" --stage a1 --file $O/ci.log --settle 0 --for 100s > $O/aw.out 2>&1
+for i in $(seq 1 600); do grep -q 'waiting for' $O/aw.log 2>/dev/null && break; sleep 0.1; done
+hub a1 $NEW hub-5; sleep 5
+check "$(grep -c '@hub PASSED CI' "$(journal a1)"):$(grep -c REPLACED $O/aw.log)" "0:0" "a wait run by await goes on after the role changed hands"
+echo "pipeline is green" >> $O/ci.log
+for i in $(seq 1 600); do grep -q '@hub PASSED CI' "$(journal a1)" && break; sleep 0.1; done
+check "$(grep -c '@hub PASSED CI' "$(journal a1)"):$(grep -c 'pipeline is green' $O/aw.log)" "1:1" "…and journals its word once the file has the line"
+env $C=$OLD AWAIT_SESSION=$EXE "$B/jwait" --journal --stage a1 --tag hub --for 5s > $O/am.out 2>/dev/null
+replaced am $? hub-5 "control: the mark of another session's await does not keep a replaced hub waiting"
+"$B/jlog" --stage a1 --tag exec-1 "DONE after the end" > /dev/null
+env $C=$OLD "$B/jwait" --journal --stage a1 --tag hub --hub-events --settle 0 --for 20s --since 00:00 --after-takeover > $O/nw.out 2>&1
+check "$?:$(grep -c 'DONE after the end' $O/nw.out):$(grep -c 'NEXT WAIT' $O/nw.out)" "0:1:0" "--after-takeover prints no NEXT WAIT"
+env $C=$NEW "$B/jwait" --journal --stage a1 --tag hub --hub-events --settle 0 --for 20s --since 00:00 > $O/nx.out 2>&1
+check "$?:$(grep -c 'NEXT WAIT' $O/nx.out)" "0:1" "control: an ordinary wait prints it"
+[ "$(id -u)" = 0 ] && return   # root reads everything
+stage u1; stage u2; hub u2 $PEER hub-9; chmod 0 $O/u1/roles.json
+env $C=$OLD HUB_STAGE=u1 "$B/broadcast" --dry-run "a line" > $O/bc.out 2>&1; rc=$?
+[ $rc != 0 ] && ! grep -q '\[owner\]\|as owner' $O/bc.out; check $? 0 "broadcast: a hub whose own registry cannot be read does not sign as the owner (exit $rc)"
+env $C=$PEER HUB_TAG=hub-9 "$B/jwait" --journal --stage u2 --for 1s > $O/u2.out 2>&1; check $? 3 "one unreadable registry of another stage does not stop a wait"
+env $C=$PEER "$B/jwait" --for 1s > $O/u3.out 2>&1; check $? 3 "…nor one that has to find its stage"
+env $C=$OLD "$B/jwait" --journal --stage u1 --for 1s > $O/u1.out 2>&1; check $? 1 "the caller's own unreadable registry is an error, as before"
+chmod 600 $O/u1/roles.json
+}
+
+# ---- 8. …and what the successor's first wait gets: no handoff file, a young shift, an inherited line, a narrow wait beside
+# the hub's own, a line to the previous number
+part8(){ prep; mkdir -p "$O/peer"; hub peer "$PEER" hub-9; THIRD=$(uid 6)
+take(){ local s=$1 id=$2 out=$3; shift 3; env $C=$id "$B/hub" takeover --stage $s --session $id --no-project "$@" > $O/$out 2>&1 || echo "FAIL setup: takeover of $s: $(tail -2 $O/$out)"; }
+first(){ # DIGEST SESSION OUT: run the first jwait that a digest prints
+  local cmd; cmd=$(grep '^jwait --journal ' $O/$1 | head -1 | sed 's/ --stream//; s/^jwait //'); eval "env $C=$2 \"$B/jwait\" $cmd --settle 0 --for 5s" > $O/$3 2>&1; }
+note(){ printf '# Handoff "Hub %s #4" → "Hub %s #5" — %s\n\n## 0. First steps\nGo on.\n' $1 $1 $1 > $O/$1/HANDOFF-hub-x.md; }
+got(){ grep -q "$2" $O/$1; check $? "$3" "$4"; }
+# F3: a takeover by hand, with no handoff file
+stage k1; W k1 k1 $C=$OLD --; line k1 20 "[peer-hub-9] @hub FYI held, no handoff"; sleep 3; take k1 $NEW k1.dig
+replaced k1 "$(rc k1)" hub-5 "k1: the old hub is replaced"
+first k1.dig $NEW k1.new; got k1.new 'held, no handoff' 0 "no handoff file: the successor still gets the held line"
+mkdir -p $O/k1b; take k1b $OLD k1b.dig; take k1b $OLD k1b2.dig
+check "$(grep -c '^jwait --journal .*--since' $O/k1b2.dig)" 0 "control: the first hub of a stage, taken again, gets no --since"
+# F4: the line came in the minute the old hub was registered (set_at has seconds, the journal has not)
+stage k2; note k2; W k2 k2 $C=$OLD --
+python3 - $O/k2/roles.json <<'PY'
+import datetime as dt, json, pathlib, sys
+p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text())
+at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=10)
+d["roles"]["hub"]["set_at"] = at.replace(second=59).isoformat(); p.write_text(json.dumps(d))
+PY
+line k2 10 "[peer-hub-9] @hub FYI in the minute of the registration"; sleep 3; take k2 $NEW k2.dig --handoff $O/k2/HANDOFF-hub-x.md
+rc k2 > /dev/null; first k2.dig $NEW k2.new; got k2.new 'in the minute of the registration' 0 "a line of the minute the old hub was registered in reaches the successor"
+# F5: hub-5 inherits the line of hub-4, holds it and hands over to hub-6 at once; what hub-4 did get does not come back
+stage k3; note k3; W k3 k3 $C=$OLD --; line k3 25 "[exec-1] DONE shown to hub-4"; rc k3 > /dev/null; W k3b k3 $C=$OLD --
+line k3 20 "[peer-hub-9] @hub FYI inherited twice"; sleep 3; take k3 $NEW k3.dig --handoff $O/k3/HANDOFF-hub-x.md; rc k3b > /dev/null
+W k3c k3 $C=$NEW HUB_TAG=hub-5 -- --since "$(utc_iso -22)"; sleep 3; take k3 $THIRD k3c.dig --handoff $O/k3/HANDOFF-hub-x.md
+replaced k3c "$(rc k3c)" hub-6 "k3: the second hub is replaced while it holds the line"
+first k3c.dig $THIRD k3.new; got k3.new 'inherited twice' 0 "a line held by two hubs in turn reaches the third"
+got k3.new 'shown to hub-4' 1 "control: a line that the hub before last got does not come back"
+# F6: the wait `hub succeed` prints runs beside the hub's own, with the same caller, and ends first
+stage k4; note k4; W k4 k4 $C=$OLD --
+line k4 20 "[peer-hub-9] @hub FYI held beside a narrow wait"; sleep 3
+# the narrow wait of `hub succeed`: only --match, so the held line is not for it
+( env $C=$OLD "$B/jwait" --journal --stage k4 --match 'narrow event' --settle 0 --for 60s --after-takeover > $O/k4n.out 2> $O/k4n.err; echo $? > $O/k4n.rc ) &
+armed $O/k4n.err; "$B/jlog" --stage k4 --tag x "narrow event" > /dev/null; check "$(rc k4n)" 0 "k4: the narrow wait ended on its event"
+take k4 $NEW k4.dig --handoff $O/k4/HANDOFF-hub-x.md; replaced k4 "$(rc k4)" hub-5 "k4: the old hub is replaced"
+first k4.dig $NEW k4.new; got k4.new 'held beside a narrow wait' 0 "a narrow wait beside the hub's own does not take the held line from the successor"
+# F7: lines to the previous number: one before the takeover that nobody got, one after it
+stage k5; note k5; line k5 20 "[exec-1] @hub-4 the answer is needed"; take k5 $NEW k5.dig --handoff $O/k5/HANDOFF-hub-x.md
+"$B/jlog" --stage k5 --tag exec-1 "@hub-4 one more thing" > /dev/null
+first k5.dig $NEW k5.new; got k5.new 'the answer is needed' 0 "an undelivered line to the previous number reaches the successor"
+got k5.new 'one more thing' 0 "…and so does one written after the takeover"
+wait; }
+
+PARTS="${JWAIT_TEST_PARTS:-1 2 3 4 5 6 7 8}"
 for i in $PARTS; do ( fail=0; "part$i"; echo "rc=$fail" ) > "$T_OUT.$i" 2>&1 & done; wait
 for i in $PARTS; do grep -v '^rc=' "$T_OUT.$i"; grep -q '^rc=0$' "$T_OUT.$i" && ! grep -q '^FAIL' "$T_OUT.$i" || fail=1; done
 exit $fail

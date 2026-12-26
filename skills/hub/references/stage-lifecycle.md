@@ -96,8 +96,8 @@ Waiting is **one** `jwait`, using the shell harness rather than a polling loop.
   batch is a Monitor event whose text carries the lines, so a wake is one model call over the context: no output file
   to read, no waiter to re-arm. A background Bash `jwait` costs two (its notification carries only the command, the
   lines sit in a file). The stream ends with `ALARM` at its deadline (29 minutes by default, inside the Monitor's
-  30-minute cap and the one-hour prompt cache). Every `jwait` that ends prints `NEXT WAIT: …`, the one waiter to arm
-  next: a Monitor stream while a headless agent or an `await` supervisor of the stage runs; when nothing runs, ONE Bash
+  30-minute cap and the one-hour prompt cache). Every journal `jwait` that ends prints `NEXT WAIT: …` (not after
+  `REPLACED …`, nor with `--after-takeover`: nothing is to be armed then), the one waiter to arm next: a Monitor stream while a headless agent or an `await` supervisor of the stage runs; when nothing runs, ONE Bash
   `run_in_background` wait of up to 8 hours (inside `BASH_MAX_TIMEOUT_MS`; 2 h when it is unset). On 26.10 an idle
   hub under a Monitor woke every 29 minutes all night to say "nothing new", two or three calls over its context
   each; a long wait costs one cache re-write when the next line comes. A held line ends a long wait after 30 minutes.
@@ -112,7 +112,8 @@ Waiting is **one** `jwait`, using the shell harness rather than a polling loop.
 A stopped `jwait` loses no lines once its caller has run before: the next one delivers them.
 - `jwait --journal --tag hub-<N> --tag hub --hub-events --stream` —
   lines addressed to the hub, agents' status lines and script questions echoed into the journal. Your own lines (your
-  tag and its sub-tags `hub-<N>/…`) do not wake you. The digest prints this command with the team's extra wake words
+  tag and its sub-tags `hub-<N>/…`) do not wake you. The digest adds `--tag hub-<N-1>`: lines still addressed to the
+  number before yours are for you, and its hub's own late lines come with them. The digest prints this command with the team's extra wake words
   (`AGENT_HUB_JWAIT_MATCH`) resolved internally by `--hub-events`; copy it from there. Without `--stream`, `--for`
   defaults to 50m (`AGENT_HUB_JWAIT_FOR`; wait again after the alarm).
   Held lines: a line that reaches you only as `@hub` and is signed by another stage's hub (`tell`) or by `[pace]` does
@@ -133,8 +134,9 @@ A stopped `jwait` loses no lines once its caller has run before: the next one de
 **`REPLACED by hub-N: end the turn, arm nothing`** (exit 0): another session took the hub role of your stage in `roles.json`.
 Every wait you still run as its hub ends with this line within seconds, and one armed later ends at once. Do what it says:
 no status check, no message, no new wait. What it had not delivered is not lost and not yours: it stays unseen, and the
-successor's first `jwait` starts at the handoff, or up to an hour earlier at the oldest line your waits never got. The one wait
-that goes on is the one `hub succeed` printed (`--after-takeover`): it brings the successor's start line, the confirmation
+successor's first `jwait` starts at the handoff (without a handoff file, at the start of the takeover), or up to an hour
+earlier at the oldest line your waits never got. Two waits go on: a command you gave to `await`, which outlives you by design,
+and the one `hub succeed` printed (`--after-takeover`): it brings the successor's start line, the confirmation
 you still report ([autopilot.md](autopilot.md)). After a handover by hand, `REPLACED` is itself the confirmation.
 
 ## Closing a stage

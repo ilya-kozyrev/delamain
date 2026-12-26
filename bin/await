@@ -189,8 +189,9 @@ def run_wait(args, cmd: list, log: Path, on: dict) -> tuple:
             # unstopped. Hold it until proc is bound, then act on it.
             set_signals(lambda signum, frame: EARLY_SIGNALS.append(signum))
             try:
+                # AWAIT_SESSION: a jwait in COMMAND outlives the hub by design and never ends with REPLACED (bin/jwait)
                 proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                        start_new_session=True)
+                                        start_new_session=True, env={**os.environ, "AWAIT_SESSION": hc.session_id()})
             except OSError as e:
                 return "FAILED", f"could not start: {e.strerror or e}", False
             finally:
