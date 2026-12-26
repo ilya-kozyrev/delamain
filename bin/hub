@@ -15,6 +15,7 @@
   hub grilling start|end|status [--stage stage-a] [--session ID] [--topic TEXT] [--why TEXT]
   hub rename   --stage OLD --to NEW [--dry-run]
   hub close    --stage stage-a [--why TEXT] [--force] [--dry-run]
+  hub lessons  --stage stage-a --retire L-012 [L-034 …]
   hub effort   [--session ID] [--json]
   hub reviewer [--for CLASS] [--author ROLE|ENGINE[/MODEL]] [--stage stage-a] [--json] [--all] [--second]
   hub grill    [open] --stage stage-a [--questions ID,…] [--also-stage S] [--topic T] [--owner-words T]
@@ -24,7 +25,7 @@
   hub home     [--cwd DIR] [--json]
   hub why      <sha | file:line> [--cwd DIR] [--json]
   hub home migrate [--from DIR] [--to DIR] [--apply]
-Every subcommand takes --stage (default $HUB_STAGE); start, takeover, handoff, succeed, rename, close and grill need a stage, `reviewer`
+Every subcommand takes --stage (default $HUB_STAGE); start, takeover, handoff, succeed, rename, close, grill and lessons need a stage, `reviewer`
 puts it into the `agent spawn` line it prints, `home`, `effort` and `why` ignore it, `grilling` finds it from the session.
 
 why (read-only) names the agent run that made a commit, or the last commit of a line (git blame): its Delamain-Stage/-Role/-Run
@@ -153,6 +154,10 @@ With AGENT_HUB_HANDOFF_LESSONS on (hub home), the draft also has a § 7, "Lesson
 nor "none: <reason>" is an ATTENTION line on --finish, `succeed --handoff` and takeover, never a refusal, and the
 takeover digest points at lessons.md whenever the file exists. Whatever the setting, takeover promotes each promotable
 lesson (helped from 2 shifts, no hurt): a line in `## Promoted lessons` of <stage>/hub-rules.md, status `promoted`.
+That section is capped at 4 KiB. A lesson with no room stays promotable; the takeover journals it to the hub once (again
+only when its rule text or the reason changes), the digest keeps naming it, with the least proven line and the command that
+swaps them. lessons --retire is that command: it writes `retired` into the entries (their text stays in lessons.md), takes
+the takeover's own lines of them out of the section, promotes what now fits and journals it. A hand-written line is refused.
 succeed starts the successor of an automatic handoff (autopilot, AGENT_HUB_AUTO_HANDOFF; bin/autopilot.py): it checks the
 chain (AGENT_HUB_AUTO_HANDOFF_CHAIN automatic handoffs in a row without the owner; at the limit it journals that and
 exits 3), then starts `claude --bg --remote-control <stage>-hub-<n+1>` from the main checkout of --cwd (default: the
@@ -235,6 +240,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime as dt
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -719,6 +725,69 @@ def without_harmful_rules(rules: str, entries) -> tuple:
     return (rules[:b[1]] + "".join(kept) + rules[b[2]:] if changed else rules), out
 
 
+def set_lesson_status(lines: list, e, status: str) -> None:
+    """Make `status` (a whole `- status: <word>: …` line) the status of entry `e` in `lines` of lessons.md, in place."""
+    head = lines[e[6] - 1]
+    if LESSON_BULLET_RE.match(head.rstrip("\r\n")):   # a bullet's status is the word in its parentheses; a status line
+        word = LESSON_STATUS_RE.match(status).group(1)   # under its first line would not be read back and would cut a
+        lines[e[6] - 1] = re.sub(rf"(\*\*{e[0]}\s*\(\s*)[A-Za-z-]+", rf"\g<1>{word}", head, count=1)   # wrapped rule in two
+    elif e[7]:
+        lines[e[7] - 1] = status
+    else:   # no `- status:` line: one goes right under the heading
+        lines[e[6] - 1] = head.rstrip("\n") + "\n" + status
+
+
+def auto_rules(rules: str) -> dict:
+    """{lesson id: bytes of its line} of the lines the takeover wrote (`(L-…, lessons.md, auto)`) in the section."""
+    b = promoted_bounds(rules)
+    return {m.group(1): len(line.encode("utf-8")) for line in (rules[b[1]:b[2]].splitlines(keepends=True) if b else [])
+            if (m := re.search(rf"\(({LESSON_ID_PAT}), lessons\.md, auto\)\s*$", line))}
+
+
+def no_room(stage: str, e, rules: str, entries, rules_path: Path) -> str:
+    """Why lesson `e` stays promotable in a full section, with one way out: the command that retires the least proven
+    lines (fewest helped shifts, a tie: the longest) that make room, never one more proven than `e`; when only such or
+    hand-written lines are left, `e` itself is the candidate. Which rule is worth its place is the hub's judgement."""
+    size = len(lesson_rule(e).encode("utf-8")) + 1
+    why = f"{e[0]} (its whole line does not fit ## Promoted lessons of {rules_path}: "
+    if len("## Promoted lessons\n\n") + size > PROMOTED_MAX_BYTES:
+        return why + f"shorten {e[0]}'s lesson in lessons.md by hand, alone it is over {PROMOTED_MAX_BYTES} bytes)"
+    short = promoted_section_bytes(with_promoted_rule(rules, lesson_rule(e))) - PROMOTED_MAX_BYTES
+    helped, out = {x[0]: x[3] for x in entries}, []
+    for lid, n in sorted(auto_rules(rules).items(), key=lambda r: (helped.get(r[0], 0), -r[1])):
+        if short <= 0 or lid not in helped or helped[lid] > e[3]:
+            break
+        out.append(lid)
+        short -= n
+    what = ("the least proven there: " + ", ".join(f"{i} helped ×{helped[i]}" for i in out) + "; to replace it") \
+        if short <= 0 else "the lines there are better proven or hand-written; to stop offering it"
+    return (why + f"{promoted_section_bytes(rules)} of {PROMOTED_MAX_BYTES} bytes are used, it needs {size}; {what}: "
+            f"`hub lessons --stage {stage} --retire {' '.join(out if short <= 0 else [e[0]])}`)")
+
+
+def lessons_news(stage: str, left: list) -> tuple:
+    """([the items of `left` not journaled yet], a function that records `left` as journaled). An item is known while its
+    lesson, its reason and its rule text are the same (<stage>/lessons-left.json); another hub at the takeover, or another
+    candidate line, is no news: the digest names the lesson anyway."""
+    path = hc.root() / stage / "lessons-left.json"
+    try:
+        known = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    known = known if isinstance(known, dict) else {}
+    rule = {e[0]: lesson_rule(e) for e in lessons_entries(stage) or []}
+    now = {}
+    for item in left:
+        what = item.split(":")[0]   # `L-078 (its whole line does not fit ## Promoted lessons of <path>`
+        text = "\n".join(rule.get(i, "") for i in lesson_ids(what.split(" (")[0]))
+        now[what] = hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+
+    def record() -> None:
+        if now != known:
+            hc.atomic_write(path, json.dumps(now, ensure_ascii=False, indent=1) + "\n")
+    return [i for i in left if known.get(i.split(":")[0]) != now[i.split(":")[0]]], record
+
+
 def planned_promotion(stage: str, tag: str, snap: tuple, rules_path: Path) -> tuple:
     """([ids], [left, with why], [ids whose rule line was taken back], new lessons.md text, new hub-rules.md text) of
     promoting the promotable lessons of `snap`. A lesson whose whole line would take the section over
@@ -736,17 +805,10 @@ def planned_promotion(stage: str, tag: str, snap: tuple, rules_path: Path) -> tu
         listed = b and re.search(rf"\({re.escape(e[0])}, lessons\.md(?:, auto)?\)", rules[b[1]:b[2]])
         candidate = rules if listed else with_promoted_rule(rules, lesson_rule(e))
         if promoted_section_bytes(candidate) > PROMOTED_MAX_BYTES:
-            left.append(f"{e[0]} (its whole line does not fit ## Promoted lessons of {rules_path}: shorten {e[0]}'s "
-                        "lesson in lessons.md by hand, or retire or merge a line there)")
+            left.append(no_room(stage, e, rules, entries, rules_path))
             continue
         rules = candidate
-        head = lines[e[6] - 1]
-        if LESSON_BULLET_RE.match(head.rstrip("\r\n")):   # a bullet's status is the word in its parentheses; a
-            lines[e[6] - 1] = re.sub(rf"(\*\*{e[0]}\s*\(\s*)[A-Za-z-]+", r"\g<1>promoted", head, count=1)   # status line
-        elif e[7]:   # under its first line would not be read back and would cut a wrapped rule in two
-            lines[e[7] - 1] = status
-        else:   # no `- status:` line: one goes right under the heading
-            lines[e[6] - 1] = lines[e[6] - 1].rstrip("\n") + "\n" + status
+        set_lesson_status(lines, e, status)
         done.append(e[0])
     return done, left, removed, "".join(lines), rules
 
@@ -787,6 +849,44 @@ def promote_lessons(stage: str, tag: str, dry_run: bool) -> tuple:
         return done, left, removed
     return [], [f"{', '.join(done or removed)} (lessons.md or hub-rules.md changed twice while the takeover promoted "
                 "them; the next takeover tries again)"] + left, []
+
+
+def cmd_lessons(a) -> int:
+    """hub lessons --retire: the written status `retired` for the named lessons, then a promotion pass, which takes their
+    lines out of the section and promotes what now fits."""
+    stage = hc.check_stage(a.stage)
+    tag = hc.caller_tag(stage) or "owner"
+    lessons, rules_path = lessons_path(stage), hc.root() / stage / "hub-rules.md"
+    ids = list(dict.fromkeys(a.retire))
+    try:
+        snap = lessons_snapshot(lessons, rules_path)
+        entries, lines = lessons_entries(stage, snap[0]), snap[0].splitlines(keepends=True)
+        rules = snap[1] or ""
+        b = promoted_bounds(rules)
+        listed = set(lesson_ids(rules[b[1]:b[2]])) if b else set()
+        for lid in ids:
+            found = [e for e in entries if e[0] == lid]
+            if not found:
+                raise hc.UsageError(f"no entry {lid} in {lessons}; nothing was changed")
+            if lid in listed and lid not in auto_rules(rules):
+                raise hc.UsageError(f"the line of {lid} in {rules_path} was written or merged by hand: edit it there; "
+                                    "nothing was changed")
+            for e in found:
+                set_lesson_status(lines, e, f"- status: retired: {hc.now():%Y-%m-%d} {tag} — gave up its place in "
+                                            "## Promoted lessons (hub lessons --retire)\n")
+        if lessons_snapshot(lessons, rules_path) != snap:
+            raise hc.Failure("lessons.md or hub-rules.md changed meanwhile; nothing was changed, run it again")
+        hc.atomic_write(lessons, "".join(lines))
+    except (OSError, UnicodeDecodeError) as err:
+        raise hc.Failure(f"cannot retire {', '.join(ids)}: {err}") from None
+    promoted, left, _ = promote_lessons(stage, tag, False)
+    line = (f"lessons: retired {', '.join(ids)} (the text stays in lessons.md)"
+            + (f"; promoted {', '.join(promoted)} to {rules_path}" if promoted else ""))
+    hc.journal_append(stage, tag, line)
+    print(line)
+    if left:
+        print("left promotable: " + "; ".join(left))
+    return 0
 
 
 def lessons_digest_line(stage: str) -> str:
@@ -1971,12 +2071,16 @@ def _cmd_takeover(a) -> int:
               short="journal")
 
     if not a.dry_run:
-        if left:   # the digest alone was read and ignored 13 times (audit 2026-11-21): the journal reaches the audit too
-            try:   # signed by the plugin, not by `tag`: the hub's own jwait leaves its own lines out
+        # the digest alone was read and ignored 13 times (audit 2026-11-21): the journal gets each lesson once, not at every
+        # takeover (L-078 of core-d woke two hubs in 90 minutes on 26.12)
+        news, record = lessons_news(stage, left)
+        try:   # signed by the plugin, not by `tag`: the hub's own jwait leaves its own lines out
+            if news:
                 hc.journal_append(stage, autopilot.SERVICE_TAG, "@hub lessons need action — the takeover could not settle them (lessons.md "
-                                              "§ Promoting a lesson): " + "; ".join(left))
-            except (OSError, hc.Failure, hc.UsageError) as err:
-                print(f"ATTENTION: cannot journal the lessons left: {err}")
+                                              "§ Promoting a lesson): " + "; ".join(news))
+            record()
+        except (OSError, hc.Failure, hc.UsageError) as err:
+            print(f"ATTENTION: cannot journal the lessons left: {err}")
         if a.project is not None or a.no_project:
             hc.record_stage_project(stage, a.project)  # the next hub may start outside git
     print()
@@ -2887,6 +2991,11 @@ def main(argv: list) -> int:
     cl.add_argument("--force", action="store_true",
                     help="close with live agents (they are stopped) or owner questions still waiting (they stay)")
     cl.add_argument("--dry-run", action="store_true")
+    le = sub.add_parser("lessons", parents=[stage_opt], help="retire a promoted (or waiting) lesson, so that one that waits "
+                        "for room in ## Promoted lessons is promoted")
+    le.add_argument("--retire", nargs="+", required=True, metavar="L-ID",
+                    help="lessons that give up their place: status `retired` in lessons.md (the text stays), the takeover's "
+                         "line leaves hub-rules.md")
     ef = sub.add_parser("effort", parents=[stage_opt], help="the effort a session runs at now, and where it was read")
     ef.add_argument("--session", help="a CLI session uuid or a Desktop local_… id (default: this session)")
     ef.add_argument("--json", action="store_true", help="every source's reading as JSON")
@@ -2921,7 +3030,7 @@ def main(argv: list) -> int:
     a = p.parse_args(argv)
     a.argv = list(argv)  # a MOVE message repeats the command line
     explicit, a.stage = a.stage, a.stage or os.environ.get("HUB_STAGE") or None
-    needs_stage = a.cmd in ("start", "takeover", "handoff", "succeed", "rename", "close", "grill")
+    needs_stage = a.cmd in ("start", "takeover", "handoff", "succeed", "rename", "close", "grill", "lessons")
     if needs_stage and not a.stage:
         p.error(f"{a.cmd}: --stage is required (or set HUB_STAGE)")
     if a.stage and not hc.STAGE_RE.fullmatch(a.stage):  # check_stage does the rest for the commands that use the stage
@@ -2930,7 +3039,7 @@ def main(argv: list) -> int:
         a.stage = None  # a stray HUB_STAGE does not break `reviewer` and `home`, which never needed it
     return {"start": cmd_start, "takeover": cmd_takeover, "handoff": cmd_handoff, "succeed": cmd_succeed,
             "reviewer": cmd_reviewer, "home": cmd_home, "effort": cmd_effort, "rename": cmd_rename,
-            "close": cmd_close, "grill": grill_session.main, "grilling": cmd_grilling, "why": provenance.cmd_why,
+            "lessons": cmd_lessons, "close": cmd_close, "grill": grill_session.main, "grilling": cmd_grilling, "why": provenance.cmd_why,
             "desktop-recover": lambda a: autopilot.desktop_recover(hc.check_stage(a.stage), a.request),
             "desktop-status": lambda a: autopilot.desktop_status(hc.check_stage(a.stage), a.request, a.verified),
             "desktop-request": lambda a: autopilot.desktop_request(hc.check_stage(a.stage), a.request, a.project_id, a.project_path),

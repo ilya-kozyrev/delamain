@@ -77,8 +77,10 @@ says to replace a `- status:` line, change that word there. Before planning, rea
 
 A line that would take the section over 4 KiB is not written, nor one of an entry without a rule line: the lesson
 stays promotable, the takeover prints "lessons left promotable: L-… (its whole line does not fit …)" or "(no rule text
-…)", journals one line `@hub lessons need action — …` naming them, and the digest keeps listing them. Shorten the lesson in
-lessons.md by hand, keeping its conditions, or retire or merge a line; the next takeover promotes it. If lessons.md or
+…)", and the digest keeps listing them. The journal gets one line `@hub lessons need action — …` per lesson, once: again only
+when its rule text or the reason changes (`<stage>/lessons-left.json`). For a full section the line names the least proven
+rule (fewest helped shifts) and the command that swaps them, `hub lessons --stage S --retire L-…`: run it if that rule is
+worth less than the waiting one. The retired entry keeps its text in lessons.md; to undo, change its status back. If lessons.md or
 hub-rules.md changes while the takeover writes (a hub that still runs adds a verdict), it plans again once, and after a
 second change writes nothing and says so.
 

@@ -6,6 +6,11 @@
   and read seven minutes into a fifteen-minute window. A line whose text starts with `GO` now wakes like DONE and
   QUESTION, in `jwait` and in the watchdog; a GO inside the text, `NO-GO`, `go ahead` or `ГО` is still held.
 
+- **A lesson with no room is reported once, with the way out.** `## Promoted lessons` is capped at 4 KiB and is full in
+  long-lived stages, so every newly proven lesson was journaled as `@hub lessons need action` at every takeover. It is
+  journaled once now, again only when its text or the reason changes; the digest keeps naming it. The line names the least
+  proven rule and the command that swaps them, the new `hub lessons --stage S --retire L-…`, instead of three options.
+
 ## 1.0.35 — 2026-12-25
 
 - **Many open sessions, one agent-top collection.** Every session with the mod ran its own `agent-top --json` every 15 s; with

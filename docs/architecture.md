@@ -167,7 +167,7 @@ handoffs; procedure and rules in `skills/handoff/references/lessons.md`):
 The status is derived from the verdicts when `hub takeover` reads the file: `helped` from two different shifts and no `hurt`
 is promotable, and the same takeover promotes it: one line in `## Promoted lessons` of the stage `hub-rules.md`, status
 `promoted`; an entry without a rule line (`- lesson:`, `- rule:`, `Rule:`, `Правило:`) or one that would take the section
-over 4 KiB stays promotable and is journaled to the hub. Any `hurt` retires it when said bare, the evidence after it
+over 4 KiB stays promotable and is journaled to the hub once (`hub lessons --retire` makes room). Any `hurt` retires it when said bare, the evidence after it
 (`hurt — …`, `hurt (…)`, `hurt: …`); with words after it (`hurt a third time`) it counts for nothing.
 
 **Question register entry** (`questions.md`, kept by `ask`):
