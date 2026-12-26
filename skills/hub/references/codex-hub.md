@@ -87,7 +87,9 @@ The Claude Code wait is in the core `SKILL.md`; this is the Codex half of *Waiti
 
 - **Codex:** use the shell tool's yielded execution session and its continuation/wait tool. Keep each blocking
   tool wait at most 60 seconds so the coordinator can respond, and do independent work before continuing it.
-  Preserve the returned execution id; use the tool's exit code to distinguish an event, an alarm, and a failure.
+  Preserve the returned execution id; use the tool's exit code to distinguish an event (0), an alarm (3) and a failure.
+  Exit 0 can also carry `ALARM …` (lines printed at the deadline) or `REPLACED by hub-N` (another session is the hub
+  now: end the turn and start no wait).
   A terminal session that cannot continue a shell command asynchronously should use a bounded foreground
   `jwait` and handle its result before starting another. A detached successor uses the same foreground procedure.
 

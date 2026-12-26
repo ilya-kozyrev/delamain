@@ -2041,6 +2041,8 @@ def roles_load(stage: str) -> dict:
         data = {}
     except ValueError as e:
         raise Failure(f"{roles_path(stage)} is not valid JSON ({e}); fix it by hand") from None
+    if not isinstance(data, dict):
+        raise Failure(f"{roles_path(stage)} is not a registry (a JSON object is expected); fix it by hand")
     data.setdefault("version", 1)
     data.setdefault("roles", {})
     data.setdefault("retired", [])
@@ -2174,7 +2176,7 @@ def caller_tag(stage: str) -> Optional[str]:
         return os.environ["HUB_TAG"].strip()
     try:
         hit = role_for_caller(stage)
-    except Failure:
+    except (OSError, Failure):
         return None
     if hit:
         return hit[1].get("tag") or hit[0]
@@ -2185,7 +2187,7 @@ def registered_tag(stage: str) -> Optional[str]:
     """The tag this session has in the registry of `stage` (role_for_caller), else None."""
     try:
         hit = role_for_caller(stage)
-    except (Failure, UsageError):
+    except (OSError, Failure, UsageError):  # asked over every stage: one bad registry must not stop a tool elsewhere
         return None
     return (hit[1].get("tag") or hit[0]) if hit else None
 
