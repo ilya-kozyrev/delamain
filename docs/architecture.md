@@ -148,7 +148,7 @@ slot is kept in `<git common dir>/delamain-worktrees.json` and in `meta.json`. S
 
 **Journal line** — `- HH:MM [tag] text`, one per event, in `<stage>/coordinator/work/journal-YYYY-MM-DD.md`.
 Status words the hub waits for: `MERGED`, `STOP`, `DONE`, `BLOCKED`, `QUESTION`, and the three `agent` itself writes when a run ends: `EXIT` (abnormally), `ENDED` and `REVIEWED` (normally, without a status word of the agent's own); a script waiting for input
-prints `AWAITING ANSWER`. `@tag` addresses a line to a role. A tag `T/sub` is a sub-tag of `T`: the caller's own tag
+prints `AWAITING ANSWER`. Another hub's line also wakes when its text starts with `GO` (a resource is handed over). `@tag` addresses a line to a role. A tag `T/sub` is a sub-tag of `T`: the caller's own tag
 and its sub-tags never wake its own `jwait`.
 
 **Lesson entry** (`<stage>/lessons.md`, written by hand by the hub when `AGENT_HUB_HANDOFF_LESSONS` is on; kept across
@@ -167,7 +167,7 @@ handoffs; procedure and rules in `skills/handoff/references/lessons.md`):
 The status is derived from the verdicts when `hub takeover` reads the file: `helped` from two different shifts and no `hurt`
 is promotable, and the same takeover promotes it: one line in `## Promoted lessons` of the stage `hub-rules.md`, status
 `promoted`; an entry without a rule line (`- lesson:`, `- rule:`, `Rule:`, `Правило:`) or one that would take the section
-over 4 KiB stays promotable and is journaled to the hub. Any `hurt` retires it when said bare, the evidence after it
+over 4 KiB stays promotable and is journaled to the hub once (`hub lessons --retire` makes room). Any `hurt` retires it when said bare, the evidence after it
 (`hurt — …`, `hurt (…)`, `hurt: …`); with words after it (`hurt a third time`) it counts for nothing.
 
 **Question register entry** (`questions.md`, kept by `ask`):

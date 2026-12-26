@@ -117,7 +117,8 @@ A stopped `jwait` loses no lines once its caller has run before: the next one de
   defaults to 50m (`AGENT_HUB_JWAIT_FOR`; wait again after the alarm).
   Held lines: a line that reaches you only as `@hub` and is signed by another stage's hub (`tell`) or by `[pace]` does
   not wake you; it comes with the next batch, or at the deadline, under `HELD (did not wake you)`. It wakes like any
-  line with a status word, QUESTION, URGENT (`tell --urgent`), FAILED, TIMEOUT or CONFLICT. On 25.10 such lines were
+  line with a status word, QUESTION, URGENT (`tell --urgent`), FAILED, TIMEOUT or CONFLICT, or when its text starts
+  with GO (`tell dolya "GO stage dolya: …"`: a stand or a window is handed over). On 25.10 such lines were
   a third of the santinel hubs' wakes, each a model call over a 200–370K context. A `--match` on another hub's
   signature (`\[dolya-hub-[0-9]+\] @hub`) undoes this: do not add one. Called with
   `--caller <session id>` instead of as the hub's tag (no `HUB_TAG`, no registry entry for the session), `jwait` does not know your tag: add `--exclude-tag hub-<N>`, or your own `@agent` messages
