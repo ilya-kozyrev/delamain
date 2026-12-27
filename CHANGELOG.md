@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.36 — 2026-12-27
 
 - **Lines printed at a wait's deadline are no longer reported as a failure.** A background `jwait` that reached its deadline with
   held lines printed them and exited 3; the host showed "failed with exit code 3", the hub took it for an alarm and did not open
