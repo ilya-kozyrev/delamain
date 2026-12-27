@@ -31,6 +31,10 @@ why, and wait for them ("cannot determine the effort" means your own effort is u
 with the same number and chain position; never launch a replacement by hand with a bare `claude --bg`. Run `hub succeed`
 yourself, never from a sub-agent.
 
+The printed `jwait` carries `--after-takeover`: keep it. The role changes hands a few steps before the takeover ends, and your
+other wait (the digest's) stops at that moment with `REPLACED by hub-N: end the turn, arm nothing`: end that turn. The start line
+is what confirms the takeover; it wakes you once more through the printed wait, and then you tell the owner and stop.
+
 `hub succeed` never starts a headless successor on its own (only `--headless` does): when the background one cannot
 start or take over (`--fallback`), it exits 1 with one `BLOCKED auto-handoff: @owner …` line naming the CLI's reason
 and the retry command, and notifies the owner. You stay the hub: tell the owner that line and wait.

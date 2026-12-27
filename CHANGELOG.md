@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Lines printed at a wait's deadline are no longer reported as a failure.** A background `jwait` that reached its deadline with
+  held lines printed them and exited 3; the host showed "failed with exit code 3", the hub took it for an alarm and did not open
+  the output, and the lines were already marked as seen. It now exits 0 whenever lines were delivered; an empty deadline is
+  still 3. `ALARM …` stays in the text of both.
+- **A replaced hub stops waking up.** When another session takes the hub role over, every wait of the previous hub prints
+  `REPLACED by hub-N: end the turn, arm nothing` and exits 0 within seconds; before, it went on delivering its successor's
+  lines to it until its deadline (151 turns of 51 replaced hubs in a day and a half, two of them useful). What it had not
+  delivered stays unseen, and `hub takeover` starts the successor's first wait at the oldest such line of the last hour before
+  the handoff (of the takeover, when there is no handoff file). The wait `hub succeed` prints goes on (`--after-takeover`), since
+  it brings the successor's start line; so does a `jwait` run by `await`.
+- **A line to the previous hub's number reaches its successor.** The first wait `hub takeover` prints, and the watchdog with it,
+  also listens to `hub-<N-1>`; `@hub-4 …` written around the change of shift used to reach nobody.
+- **One damaged `roles.json` no longer stops the waits of other stages.** A registry that was not a JSON object, or could not
+  be read, ended every starting `jwait` of the hub home with a traceback. The caller's own unreadable registry is still an error.
+
 - **A resource handed over wakes the other hub.** `@hub GO stage dolya` from another stage's hub was held like plain talk
   and read seven minutes into a fifteen-minute window. A line whose text starts with `GO` now wakes like DONE and
   QUESTION, in `jwait` and in the watchdog; a GO inside the text, `NO-GO`, `go ahead` or `ГО` is still held.
