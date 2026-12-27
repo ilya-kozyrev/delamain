@@ -22,7 +22,8 @@ Held lines (deliver without waking): a line that passes the filters only by bein
                   and is signed by another stage's hub (`[dolya-hub-35] @hub …`, as `tell` writes) or by the limit
                   pacer (`[pace] @hub LIMIT …`) does not wake: it is printed with the next batch that does, or at the
                   deadline, under "HELD". It wakes like any line when it also matches a status word (--hub-events),
-                  FAILED, TIMEOUT, CONFLICT or URGENT (`tell --urgent`), or a --match pattern.
+                  FAILED, TIMEOUT, CONFLICT or URGENT (`tell --urgent`), or a --match pattern, or when its text starts
+                  with GO (`@hub GO stage dolya`: a resource is handed over; a GO further in the text does not wake).
 Exclusions (always win):
   --exclude-tag T drops lines written with tag T and its sub-tags T/… (repeatable). The caller's
                   own tag ($HUB_TAG or the registry) is excluded by default, in both forms: T and
@@ -96,7 +97,10 @@ SHORT_IDLE_MIN_CTX = 100_000  # tokens: re-writing a smaller context costs less 
 BASH_CAP_DEFAULT_MS = 2 * 3600 * 1000  # Claude Code's cap on a Bash call's timeout unless BASH_MAX_TIMEOUT_MS
 HELD_MAX_S = 30 * 60  # a held line waits at most this long for a waking batch
 # Words that make a held line (another stage's hub, the pacer) wake after all, besides the status words.
-HELD_WAKE_RE = re.compile(r"\b(FAILED|TIMEOUT|CONFLICT|URGENT)\b")
+# GO hands over a resource (`@hub GO stage dolya`) and counts only as the first word after the address: inside a text it
+# is talk about a GO. The journal prefix is optional: the watchdog also matches a bare text.
+HELD_WAKE_RE = re.compile(r"\b(FAILED|TIMEOUT|CONFLICT|URGENT)\b"
+                          r"|^(?:- \d{1,2}:\d{2} \[[^\]]+\]\s?)?(?:@\S+\s+)+GO\b(?!-)")
 HELD_TAGS = ("pace",)  # limit_pace's tag: an `@hub LIMIT …` crossing is context for the next launch, not a decision now
 
 

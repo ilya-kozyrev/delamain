@@ -130,7 +130,7 @@ only lines at least 3 minutes old count, as a younger one may still sit in the w
 A held line (another stage's hub, see `jwait`'s `HELD`) is not a mismatch: a live waiter delivers it within 30 minutes by
 design. The pacer's `[pace]` lines never wake a hub (R3 leaves them out): they are context for the next launch.
 A prompt line does not wait: one that carries a status word of the digest (`hubcore.STATUS_WORDS` with
-`AGENT_HUB_JWAIT_MATCH`), a word that wakes even a held line (`FAILED`, `TIMEOUT`, `CONFLICT`, `URGENT`), a verdict of
+`AGENT_HUB_JWAIT_MATCH`), a word that wakes even a held line (`FAILED`, `TIMEOUT`, `CONFLICT`, `URGENT`, a leading `GO`), a verdict of
 `await` (signed `<tag>-await`, so `PASSED` or any `--ok` word) or a line of the owner (`[owner]`). It wakes a hub that is
 known to be idle (a listed idle or a stopped background session, a headless hub whose run has ended) at the next tick,
 whatever its silence; a busy hub, or one whose state is unknown, still waits for the silence. A wake quotes the lines it

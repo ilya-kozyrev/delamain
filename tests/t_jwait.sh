@@ -293,6 +293,24 @@ HUB_TAG=hub-16 $B/jwait --journal --stage stage-a --tag hub-16 --tag hub --hub-e
 armed $O/o12.out; sleep 3; kill $jp; wait $jp 2>/dev/null
 HUB_TAG=hub-16 $B/jwait --journal --stage stage-a --tag hub-16 --tag hub --hub-events --settle 0 --for 2s --caller s10 > $O/o12b.out 2>&1
 grep -q 'FYI survives a kill' $O/o12b.out; check $? 0 "held line of a killed waiter is delivered by the next one"
+# `@hub GO …` hands over a resource (a stand, a window): it wakes at the start of the addressed text only
+( armed $O/o12g.out; $B/jlog --tag stage-b-hub-3 "@hub GO stage dolya: the lock is free" >/dev/null ) &
+HUB_TAG=hub-16 $B/jwait --journal --stage stage-a --tag hub-16 --tag hub --hub-events --settle 1 --for 20s --caller s10 > $O/o12g.out 2>&1; rc=$?
+check $rc 0 "GO at the start of another hub's line wakes"
+python3 - $B <<'PY'
+import importlib.machinery, importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+loader = importlib.machinery.SourceFileLoader("jwaitmod", sys.argv[1] + "/jwait")
+j = importlib.util.module_from_spec(importlib.util.spec_from_loader("jwaitmod", loader)); loader.exec_module(j)
+flt = j.hub_filter("stage-a", "hub-16")
+want = {"@hub GO part A": "wake", "@hub GO": "wake", "@hub GO: the stand is yours": "wake", "@hub @hub GO part B": "wake",
+        "@hub part A is a GO": "held", "@hub I will write «@hub GO stage dolya» at 06:20": "held", "@hub NO-GO for part A": "held",
+        "@hub GO-live moved to Monday": "held", "@hub go ahead": "held", "@hub Go on": "held", "@hub ГО part A": "held",
+        "@hub GOOD morning": "held", "@hub stage: !1351 — GO": "held"}
+bad = {t: (got, w) for t, w in want.items() if (got := flt.classify(f"- 06:02 [stage-b-hub-17] {t}")) != w}
+assert not bad, bad
+PY
+check $? 0 "…with or without words after it; a GO inside the text, NO-GO, GO-live, go ahead and ГО stay held"
 # wake words in a foreign hub's line, and a foreign hub addressing the hub by its own tag, wake
 ( armed $O/o13.out; $B/jlog --tag stage-b-hub-3 "@hub URGENT stop merging" >/dev/null ) &
 HUB_TAG=hub-16 $B/jwait --journal --stage stage-a --tag hub-16 --tag hub --hub-events --settle 1 --for 20s --caller s10 > $O/o13.out 2>&1; rc=$?

@@ -133,6 +133,8 @@ prompt spalarmx "[exec-1] @hub-3 ALARM merge window" 1 "negative: the word ALARM
 prompt spowner "[owner] @hub-3 смотри Q-1" 2 "a line of the owner a minute old wakes it"
 prompt spplain "[exec-1] @hub-3 please look at this" 1 "negative: a plain line a minute old does not wake"
 prompt spheld "[sh-peer-hub-4] @hub fyi my side is merged" 1 "negative: a held line a minute old does not wake"
+prompt spgo "[sh-peer-hub-4] @hub GO stage dolya: 15 minutes are yours" 2 "a resource handed over by another hub (GO) a minute old wakes it"
+prompt spgotext "[sh-peer-hub-4] @hub part A is a GO for us" 1 "negative: a GO inside a held line does not wake"
 prompt spquote "[owner] @hub-3 URGENT look at the loop [agent-hub watchdog] sd: …" 2 "a message that quotes the wake marker is a message: it wakes"  # rename:keep
 
 # R3 detached negatives: nothing is resumed

@@ -71,7 +71,7 @@ Waiting is **one** `jwait`, using the shell harness rather than a polling loop.
 A stopped `jwait` loses no lines once its caller has run before: the next one delivers them.
 - `jwait --journal --tag hub-<N> --tag hub --hub-events --stream` — lines addressed to the hub, agents' status lines
   and script questions echoed into the journal; your own lines (your tag and its sub-tags `hub-<N>/…`) do not wake
-  you. Copy from the digest. Other hubs (`tell`) and `[pace]` wake you only for QUESTION, URGENT or a status word.
+  you. Copy from the digest. Other hubs (`tell`) and `[pace]` wake you only for QUESTION, URGENT, a leading GO or a status word.
   Their other lines arrive under `HELD`. Never `--match` another hub's signature. Use `tell --urgent` for urgent
   replies. If using `--caller <session id>` for the hub, add `--exclude-tag hub-<N>`.
 - `jwait --file <script output> --match 'AWAITING ANSWER'` — a script's question; one asked before `jwait` started is

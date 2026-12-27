@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A resource handed over wakes the other hub.** `@hub GO stage dolya` from another stage's hub was held like plain talk
+  and read seven minutes into a fifteen-minute window. A line whose text starts with `GO` now wakes like DONE and
+  QUESTION, in `jwait` and in the watchdog; a GO inside the text, `NO-GO`, `go ahead` or `ГО` is still held.
+
+- **A lesson with no room is reported once, with the way out.** `## Promoted lessons` is capped at 4 KiB and is full in
+  long-lived stages, so every newly proven lesson was journaled as `@hub lessons need action` at every takeover. It is
+  journaled once now, again only when its text or the reason changes; the digest keeps naming it. The line names the least
+  proven rule and the command that swaps them, the new `hub lessons --stage S --retire L-…`, instead of three options.
+
 - **The shared agent-top snapshot stays shared on a loaded machine.** In 1.0.35, when a collection ran longer than
   `--max-age` plus 20 s, every caller that had waited for it threw the answer away and collected by itself: six callers
   made six collections, the slowest longer than the mod's 60 s timeout. A waiter now takes the answer of the collection
