@@ -17,6 +17,22 @@
 - **One damaged `roles.json` no longer stops the waits of other stages.** A registry that was not a JSON object, or could not
   be read, ended every starting `jwait` of the hub home with a traceback. The caller's own unreadable registry is still an error.
 
+- **A resource handed over wakes the other hub.** `@hub GO stage dolya` from another stage's hub was held like plain talk
+  and read seven minutes into a fifteen-minute window. A line whose text starts with `GO` now wakes like DONE and
+  QUESTION, in `jwait` and in the watchdog; a GO inside the text, `NO-GO`, `go ahead` or `ГО` is still held.
+
+- **A lesson with no room is reported once, with the way out.** `## Promoted lessons` is capped at 4 KiB and is full in
+  long-lived stages, so every newly proven lesson was journaled as `@hub lessons need action` at every takeover. It is
+  journaled once now, again only when its text or the reason changes; the digest keeps naming it. The line names the least
+  proven rule and the command that swaps them, the new `hub lessons --stage S --retire L-…`, instead of three options.
+
+- **The shared agent-top snapshot stays shared on a loaded machine.** In 1.0.35, when a collection ran longer than
+  `--max-age` plus 20 s, every caller that had waited for it threw the answer away and collected by itself: six callers
+  made six collections, the slowest longer than the mod's 60 s timeout. A waiter now takes the answer of the collection
+  it waited for, however long that ran (the age is still bounded, and an answer begun before the machine slept is still
+  refused). Waiters also give a slow collector 45 s instead of 20 before one of them starts a second collection, and the
+  mod's call timeout is 90 s instead of 60, so that a call that waited still has time to collect.
+
 ## 1.0.35 — 2026-12-25
 
 - **Many open sessions, one agent-top collection.** Every session with the mod ran its own `agent-top --json` every 15 s; with

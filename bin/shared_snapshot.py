@@ -11,13 +11,16 @@ process holds the lock, the call waits for its answer instead of collecting besi
   resolved one first), the arguments, the environment variables a collection reads (ENV_KEYS, ENV_DIRS: a list, because a
   session's other variables would only keep it from sharing; tests/t_agent_top_shared.sh traces the reads and fails on one
   that is not listed), and the repository's AGENT_HUB_ENGINE.
-- File: a header line (key, taken_at: when the collection began, published_at, the body's length and hash), then the text
-  as printed. A file that does not match its header, is dated in the future or is not this user's is ignored.
+- File: a header line (key, taken_at: when the collection began, published_at, took: how long it ran, the body's length
+  and hash), then the text as printed. A file that does not match its header, is dated in the future, has a `took` that is
+  no duration or is not this user's is ignored.
 - Age counts from taken_at. A caller that waited takes the answer of the collection that was running when it came, though it
-  is older than S by up to the wait: collecting beside it would have taken as long. The bound is wall time, so an answer
-  begun before the machine slept is refused. An older answer never replaces a newer one.
+  is older than S by as long as that collection ran (LONG_S at most; GRACE_S when the file does not say how long):
+  collecting beside it would have taken as long. The age is wall time and `took` the monotonic clock, which stands still while the machine sleeps, so an
+  answer begun before a sleep is refused. An older answer never replaces a newer one.
 - The lock is flock(): it goes with its process, however that ends. When a holder hangs, the waiters turn to a second lock
-  after WAIT_S: one of them collects, the others wait for that one, WAIT_S again at most, then collect with no lock.
+  after WAIT_S: one of them collects, the others wait for that one, LATE_WAIT_S at most, then collect with no lock. A
+  collection slower than WAIT_S therefore gets a second one beside it: WAIT_S is well above what a loaded machine takes.
 Any error here means "collect", never a failed call. Python 3.10+ stdlib only; imports hubcore and nothing heavier,
 because a call that finds an answer runs only this (bin/agent-top calls it before its own imports).
 """
@@ -26,6 +29,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import math
 import os
 import stat
 import tempfile
@@ -35,7 +39,10 @@ from pathlib import Path
 import hubcore as hc
 
 FORMAT = 1
-WAIT_S = 20.0                     # twice this and a collection stay under the mod's 60 s call timeout
+WAIT_S = 45.0                     # on the collector's lock; with LATE_WAIT_S it leaves 30 s of the mod's 90 s call timeout
+LATE_WAIT_S = 15.0                # on the second lock, once the collector looks hung
+GRACE_S = 20.0                    # how much older than max-age a waiter's answer may be when the file has no `took`
+LONG_S = 90.0                     # ...and at most when it has one: a longer collection outlives the mod's call timeout
 POLL_S = 0.1
 PRUNE_S = 86400                   # files of questions nobody asked for a day (an agent's card) are deleted
 ENV_KEYS = ("AGENT_HUB_TZ", "TZ", "AGENT_HUB_LIMIT_PACE", "AGENT_HUB_STAGE_ENGINES", "AGENT_HUB_FORGE_TIMEOUT_S",
@@ -64,8 +71,10 @@ class Flight:
         self.key, self.max_age = key, max_age
         self.path = folder / f"{key[:32]}.json"
         self.lock_paths = [folder / f"{key[:32]}{s}.lock" for s in ("", ".late")]   # .late: the first one's holder hangs
-        self.wait_s = float(os.environ.get("AGENT_TOP_SHARE_WAIT_S") or WAIT_S)
+        wait = float(os.environ.get("AGENT_TOP_SHARE_WAIT_S") or 0)
+        self.waits = (wait or WAIT_S, wait or LATE_WAIT_S)
         self.lock = None
+        self.began = None         # monotonic: when this caller's own collection started
 
     def _open(self):
         """(file, header) of this question's file with a header to believe, the file at the body; the caller closes it."""
@@ -79,6 +88,10 @@ class Flight:
             head["taken_at"], head["published_at"] = float(head["taken_at"]), float(head["published_at"])
             if head["format"] != FORMAT or head["key"] != self.key or not head["taken_at"] <= head["published_at"] <= time.time():
                 raise ValueError("another question, or a date in the future")
+            if "took" in head:
+                head["took"] = float(head["took"])
+                if not (math.isfinite(head["took"]) and head["took"] >= 0):
+                    raise ValueError("not a duration")
             return fh, head
         except BaseException:
             fh.close()
@@ -89,8 +102,10 @@ class Flight:
         try:
             fh, head = self._open()
             with fh:
-                waited = came is not None and head["published_at"] >= came
-                if time.time() - head["taken_at"] > self.max_age + (self.wait_s if waited else 0):
+                older = 0.0
+                if came is not None and head["published_at"] >= came:
+                    older = min(head["took"], LONG_S) if "took" in head else min(self.waits[0], GRACE_S)
+                if time.time() - head["taken_at"] > self.max_age + older:
                     return None
                 body = fh.read()
             if len(body) != head["bytes"] or hashlib.sha256(body).hexdigest() != head["sha256"]:
@@ -107,20 +122,23 @@ class Flight:
             return None
 
     def ask(self):
-        """An answer to print, or None: collect (with a lock held, unless both waits ran out)."""
+        """An answer to print, or None: collect (with a lock held, unless both waits ran out) and publish()."""
         text = self._read()
         if text is not None:
             return text
         came = time.time()
-        for path in self.lock_paths:
-            text = self._wait(path, came)
-            if text is not None or self.lock:
+        for path, wait_s in zip(self.lock_paths, self.waits):
+            text = self._wait(path, came, wait_s)
+            if text is not None:
                 return text
+            if self.lock:
+                break
+        self.began = time.monotonic()
         return None
 
-    def _wait(self, path: Path, came: float):
+    def _wait(self, path: Path, came: float, wait_s: float):
         """An answer that came while waiting for the lock `path`, else None: with the lock in self.lock, or after wait_s."""
-        seen, deadline = None, time.monotonic() + self.wait_s
+        seen, deadline = None, time.monotonic() + wait_s
         fh = open(path, "a", opener=lambda p, flags: os.open(p, flags, 0o600))
         while True:
             try:
@@ -152,6 +170,8 @@ class Flight:
             body = text.encode("utf-8")
             head = {"format": FORMAT, "key": self.key, "taken_at": taken_at, "published_at": time.time(),
                     "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+            if self.began is not None:
+                head["took"] = time.monotonic() - self.began
             fd, tmp = tempfile.mkstemp(prefix=f".{self.path.name}.", suffix=".tmp", dir=str(self.path.parent))   # 0600
             with os.fdopen(fd, "wb") as fh:
                 fh.write(json.dumps(head).encode() + b"\n" + body)
