@@ -243,10 +243,10 @@ class Session:
         os.killpg(self.proc.pid, signal.SIGWINCH)
 
     def wait_exit(self, timeout=5.0):
-        try:
-            return self.proc.wait(timeout)
-        except subprocess.TimeoutExpired:
-            return None
+        end = time.monotonic() + timeout
+        while self.proc.poll() is None and time.monotonic() < end:
+            self.pump(0.05)     # a terminal keeps reading: a program blocked writing its last frame cannot exit
+        return self.proc.poll()
 
     def close(self):
         if self.proc.poll() is None:
@@ -428,12 +428,14 @@ def run(argv):
     s.wait_for(r"alive1")
     wide = s.text()
     s.resize(12, 50)
+    s.wait_for(r"alive1")       # the redraw, however late the program gets a turn: settle() alone accepts the blank screen
     s.settle(0.8, cap=10.0)
     t = s.text()
     check("ui resize: the layout follows the terminal (12x50: no stage/tag/model columns, key bar fits)",
           "alive1" in t and "STATUS" not in t and "MODEL" not in t and len(t.splitlines()) <= 12 and all(len(l) <= 50 for l in t.splitlines()), t)
     check("ui resize: the wide layout had them", "STATUS" in wide and "MODEL" in wide, wide)
     s.resize(30, 130)
+    s.wait_for(r"NOW / LAST")
     s.settle(0.8, cap=10.0)
     check("ui resize back: wide layout again", "MODEL" in s.text() and "NOW / LAST" in s.text(), s.text())
     s.send("q")
